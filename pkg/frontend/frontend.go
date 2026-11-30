@@ -39,6 +39,7 @@ import (
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/azsecrets"
 	"github.com/Azure/ARO-RP/pkg/util/bucket"
 	"github.com/Azure/ARO-RP/pkg/util/clusterdata"
+	"github.com/Azure/ARO-RP/pkg/util/elevatedgroups"
 	"github.com/Azure/ARO-RP/pkg/util/encryption"
 	"github.com/Azure/ARO-RP/pkg/util/heartbeat"
 	"github.com/Azure/ARO-RP/pkg/util/holmes"
@@ -129,6 +130,13 @@ type frontend struct {
 
 	bucketAllocator bucket.Allocator
 
+	// elevatedGroupIDs are the elevated (JIT) AAD group object IDs enforced
+	// by the admin "newelevated" endpoints. Empty (e.g. local development)
+	// disables the in-process check; upstream ACIS gating still applies.
+	// elevatedGroups resolves membership for those groups via Graph.
+	elevatedGroupIDs []string
+	elevatedGroups   elevatedgroups.Checker
+
 	startTime time.Time
 	ready     atomic.Value
 
@@ -142,6 +150,21 @@ type frontend struct {
 // Runnable represents a runnable object
 type Runnable interface {
 	Run(context.Context, <-chan struct{}, chan<- struct{})
+}
+
+// FrontendOption customises the frontend at construction time.
+type FrontendOption func(*frontend)
+
+// WithElevatedGroupCheck enables the in-process elevated (JIT) group
+// membership check for the admin "newelevated" endpoints (SSH and kubeconfig).
+// groupIDs are the elevated AAD group object IDs (e.g. AME-ARO-Portal-Elevated)
+// as configured through AZURE_PORTAL_ELEVATED_GROUP_IDS; membership is
+// resolved per request via Microsoft Graph with the RP's own service
+// principal, and requests fail closed when the caller is not a member.
+func WithElevatedGroupCheck(groupIDs []string) FrontendOption {
+	return func(f *frontend) {
+		f.elevatedGroupIDs = groupIDs
+	}
 }
 
 // TODO: Get the number of function parameters under control :D
@@ -162,6 +185,7 @@ func NewFrontend(ctx context.Context,
 	azureActionsFactory azureActionsFactory,
 	appLensActionsFactory appLensActionsFactory,
 	enricher clusterdata.BestEffortEnricher,
+	opts ...FrontendOption,
 ) (*frontend, error) {
 	f := &frontend{
 		logMiddleware: middleware.LogMiddleware{
@@ -294,6 +318,34 @@ func NewFrontend(ctx context.Context,
 		baseLog.WithError(sshErr).Warning("portal ssh host key not available; admin ssh endpoint will return 503")
 	} else {
 		f.portalSSHHostPubKey = sshPub
+	}
+
+	for _, opt := range opts {
+		opt(f)
+	}
+
+	// Admin "newelevated" endpoints (SSH, kubeconfig) enforce elevated
+	// (JIT) group membership in-process when elevated group IDs are
+	// configured (AZURE_PORTAL_ELEVATED_GROUP_IDS). Membership is resolved
+	// via Microsoft Graph with the RP's first-party service principal,
+	// which must hold the GroupMember.Read.All application permission. A
+	// construction failure is fatal: an RP that cannot verify membership
+	// must not mint elevated credentials.
+	if len(f.elevatedGroupIDs) > 0 {
+		fpTokenCredential, err := _env.FPNewClientCertificateCredential(_env.TenantID(), nil)
+		if err != nil {
+			return nil, err
+		}
+
+		f.elevatedGroups, err = elevatedgroups.NewGraphChecker(
+			fpTokenCredential,
+			_env.Environment().MicrosoftGraphEndpoint,
+			_env.Environment().MicrosoftGraphScope,
+			f.elevatedGroupIDs,
+		)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	f.ready.Store(true)

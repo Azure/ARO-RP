@@ -110,6 +110,14 @@ func (f *frontend) _adminOpenShiftClusterSSHNewElevated(ctx context.Context, log
 	}
 	resourceID = strings.TrimSuffix(resourceID, actionSuffix)
 
+	// Elevated (JIT) gate: the calling SRE must hold active membership in
+	// the elevated AAD group, resolved in-process via Graph (ARO-30923).
+	// Authorization precedes any resource lookup or credential minting and
+	// fails closed.
+	if err := f.checkElevatedCaller(ctx, log, r); err != nil {
+		return nil, err
+	}
+
 	// Confirm the target cluster exists before minting. Otherwise a typo'd or
 	// deleted resource ID leaves a stray PortalDocument (and a portal-side
 	// "authentication succeeded" record) for a token that can never connect.

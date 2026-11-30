@@ -85,6 +85,17 @@ func (f *frontend) _adminOpenShiftClusterKubeconfigNew(ctx context.Context, log 
 	}
 	resourceID = strings.TrimSuffix(resourceID, actionSuffix)
 
+	// Elevated (JIT) gate: the calling SRE must hold active membership in
+	// the elevated AAD group, resolved in-process via Graph (ARO-30923).
+	// Authorization precedes any resource lookup or credential minting and
+	// fails closed. The non-elevated variant is intentionally not gated
+	// here.
+	if elevated {
+		if err := f.checkElevatedCaller(ctx, log, r); err != nil {
+			return nil, err
+		}
+	}
+
 	// Confirm the target cluster document exists before minting a
 	// PortalDocument. Without this, a typo'd or already-deleted ARM ID
 	// still gets a valid kubeconfig — the proxy would 404 later, but a

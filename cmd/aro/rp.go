@@ -41,6 +41,7 @@ import (
 	"github.com/Azure/ARO-RP/pkg/metrics/statsd/golang"
 	"github.com/Azure/ARO-RP/pkg/metrics/statsd/k8s"
 	"github.com/Azure/ARO-RP/pkg/util/clusterdata"
+	"github.com/Azure/ARO-RP/pkg/util/elevatedgroups"
 	"github.com/Azure/ARO-RP/pkg/util/encryption"
 	"github.com/Azure/ARO-RP/pkg/util/log/audit"
 )
@@ -63,6 +64,7 @@ func rp(ctx context.Context, _log, auditLog *logrus.Entry) error {
 		keys = []string{
 			"ACR_RESOURCE_ID",
 			"ADMIN_API_CLIENT_CERT_COMMON_NAME",
+			"AZURE_PORTAL_ELEVATED_GROUP_IDS",
 			"CLUSTER_MDM_ACCOUNT",
 			"CLUSTER_MDM_NAMESPACE",
 			"MDM_ACCOUNT",
@@ -84,6 +86,19 @@ func rp(ctx context.Context, _log, auditLog *logrus.Entry) error {
 
 	if err = env.ValidateVars(keys...); err != nil {
 		return err
+	}
+
+	// Elevated (JIT) AAD group IDs enforced in-process by the admin
+	// "newelevated" endpoints (ARO-30923). Same variable the portal binary
+	// consumes; unset (local development) leaves those endpoints gated only
+	// upstream by the ACIS manifest.
+	elevatedGroupIDs, err := elevatedgroups.ParseGroupIDs(os.Getenv("AZURE_PORTAL_ELEVATED_GROUP_IDS"))
+	if err != nil {
+		return err
+	}
+	var frontendOpts []frontend.FrontendOption
+	if len(elevatedGroupIDs) > 0 {
+		frontendOpts = append(frontendOpts, frontend.WithElevatedGroupCheck(elevatedGroupIDs))
 	}
 
 	err = _env.InitializeAuthorizers()
@@ -214,7 +229,7 @@ func rp(ctx context.Context, _log, auditLog *logrus.Entry) error {
 		return err
 	}
 
-	f, err := frontend.NewFrontend(ctx, auditLog, _env.LoggerForComponent("frontend"), outelAuditClient, _env, dbg, api.APIs, metrics, clusterm, feAead, hiveClusterManager, hiveSyncSetManager, adminactions.NewKubeActions, adminactions.NewAzureActions, adminactions.NewAppLensActions, clusterdata.NewParallelEnricher(metrics, _env))
+	f, err := frontend.NewFrontend(ctx, auditLog, _env.LoggerForComponent("frontend"), outelAuditClient, _env, dbg, api.APIs, metrics, clusterm, feAead, hiveClusterManager, hiveSyncSetManager, adminactions.NewKubeActions, adminactions.NewAzureActions, adminactions.NewAppLensActions, clusterdata.NewParallelEnricher(metrics, _env), frontendOpts...)
 	if err != nil {
 		return err
 	}
