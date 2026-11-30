@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/ugorji/go/codec"
+
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // Options represents API options
@@ -56,17 +58,32 @@ var ErrETagRequired = fmt.Errorf("ETag is required")
 // ErrNotImplemented is the error returned if a fake function is not implemented
 var ErrNotImplemented = fmt.Errorf("not implemented")
 
-// RetryOnPreconditionFailed retries a function if it fails due to
-// PreconditionFailed
-func RetryOnPreconditionFailed(f func() error) (err error) {
-	for i := range 5 {
-		err = f()
-		if !IsErrorStatusCode(err, http.StatusPreconditionFailed) {
-			return
-		}
-		time.Sleep(time.Duration(100*i) * time.Millisecond)
+// RetryOnPreconditionFailed makes at most five attempts, retrying only precondition
+// failures and returning the last conflict on exhaustion. Cancellation interrupts
+// waits and stops subsequent attempts. The callback must be safe to repeat and
+// reread and recompute any decisions that depend on the document version.
+func RetryOnPreconditionFailed(ctx context.Context, f func(context.Context) error) error {
+	backoff := wait.Backoff{
+		Steps:    5,
+		Duration: 100 * time.Millisecond,
+		Factor:   2,
+		Jitter:   0.1,
 	}
-	return
+	var lastErr error
+	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+		lastErr = f(ctx)
+		if IsErrorStatusCode(lastErr, http.StatusPreconditionFailed) {
+			return false, nil
+		}
+		return true, lastErr
+	})
+	if wait.Interrupted(err) && IsErrorStatusCode(lastErr, http.StatusPreconditionFailed) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return lastErr
+	}
+	return err
 }
 
 func (c *databaseClient) do(ctx context.Context, method, path, resourceType, resourceLink string, expectedStatusCode int, in, out any, headers http.Header) error {
