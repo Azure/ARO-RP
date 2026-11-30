@@ -277,6 +277,47 @@ func TestIDMSWorkaroundEnsure(t *testing.T) {
 			},
 		},
 		{
+			name:    "a customer mirror of the parent namespace covers all sources, nothing is created",
+			cluster: idmsTestCluster(nil, testACRDomain),
+			objects: []client.Object{
+				&configv1.ImageDigestMirrorSet{
+					ObjectMeta: metav1.ObjectMeta{Name: "customer-mirror"},
+					Spec: configv1.ImageDigestMirrorSetSpec{ImageDigestMirrors: []configv1.ImageDigestMirrors{{
+						Source:             "quay.io/openshift-release-dev",
+						Mirrors:            []configv1.ImageMirror{"mirror.example.com/ocp"},
+						MirrorSourcePolicy: configv1.NeverContactSource,
+					}}},
+				},
+			},
+		},
+		{
+			name:    "a customer mirror of the whole registry covers all sources, nothing is created",
+			cluster: idmsTestCluster(nil, testACRDomain),
+			objects: []client.Object{
+				&configv1.ImageDigestMirrorSet{
+					ObjectMeta: metav1.ObjectMeta{Name: "customer-mirror"},
+					Spec: configv1.ImageDigestMirrorSetSpec{ImageDigestMirrors: []configv1.ImageDigestMirrors{{
+						Source:  "quay.io",
+						Mirrors: []configv1.ImageMirror{"mirror.example.com/quay"},
+					}}},
+				},
+			},
+		},
+		{
+			name:    "a customer mirror of a sibling namespace does not cover the sources",
+			cluster: idmsTestCluster(nil, testACRDomain),
+			objects: []client.Object{
+				&configv1.ImageDigestMirrorSet{
+					ObjectMeta: metav1.ObjectMeta{Name: "customer-mirror"},
+					Spec: configv1.ImageDigestMirrorSetSpec{ImageDigestMirrors: []configv1.ImageDigestMirrors{{
+						Source:  "quay.io/openshift",
+						Mirrors: []configv1.ImageMirror{"mirror.example.com/openshift"},
+					}}},
+				},
+			},
+			want: allACRIDMSEntries(),
+		},
+		{
 			name:    "an ImageContentSourcePolicy covering the sources means nothing is created",
 			cluster: idmsTestCluster(nil, testACRDomain),
 			objects: []client.Object{
@@ -423,4 +464,151 @@ func TestIDMSWorkaroundRemoveKeepsObject(t *testing.T) {
 	got := &configv1.ImageDigestMirrorSet{}
 	r.NoError(cl.Get(t.Context(), types.NamespacedName{Name: idmsName}, got))
 	r.Equal(allACRIDMSEntries(), got.Spec.ImageDigestMirrors)
+}
+
+func TestSourceCovers(t *testing.T) {
+	const target = "quay.io/openshift-release-dev/ocp-release"
+
+	for _, tt := range []struct {
+		declared string
+		want     bool
+	}{
+		{declared: target, want: true},
+		{declared: "quay.io/openshift-release-dev", want: true},
+		{declared: "quay.io", want: true},
+		{declared: "QUAY.io/Openshift-Release-Dev/", want: true},
+		{declared: "*.io", want: true},
+		{declared: "*.quay.io", want: false},
+		{declared: "*quay.io", want: false},
+		{declared: "*", want: false},
+		{declared: "quay.io/openshift", want: false},
+		{declared: "quay.io/openshift-release-dev/ocp-release-nightly", want: false},
+		{declared: target + "/sub", want: false},
+		{declared: "quay.io:443", want: false},
+		{declared: "example.com", want: false},
+		{declared: "", want: false},
+	} {
+		t.Run(tt.declared, func(t *testing.T) {
+			require.Equal(t, tt.want, sourceCovers(tt.declared, target))
+		})
+	}
+}
+
+// TestIDMSWorkaroundEnsureNeverDuplicates runs Ensure repeatedly on top of
+// customer-modified configurations and checks that the customer's objects are
+// never modified, that image-digest-mirror never ends up with the same source
+// or the same mirror twice, and that the result is stable.
+func TestIDMSWorkaroundEnsureNeverDuplicates(t *testing.T) {
+	customerMirror := func(repo string) configv1.ImageDigestMirrors {
+		return configv1.ImageDigestMirrors{
+			Source:             "quay.io/openshift-release-dev/" + repo,
+			Mirrors:            []configv1.ImageMirror{configv1.ImageMirror("mirror.example.com/" + repo)},
+			MirrorSourcePolicy: configv1.NeverContactSource,
+		}
+	}
+	idmsObject := func(name string, entries ...configv1.ImageDigestMirrors) *configv1.ImageDigestMirrorSet {
+		return &configv1.ImageDigestMirrorSet{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       configv1.ImageDigestMirrorSetSpec{ImageDigestMirrors: entries},
+		}
+	}
+
+	for _, tt := range []struct {
+		name    string
+		objects []client.Object
+		// emptyEntrySource is a source which may legitimately appear twice: once
+		// as the customer's entry without mirrors, once as ours.
+		emptyEntrySource string
+	}{
+		{
+			name:    "no objects",
+			objects: nil,
+		},
+		{
+			name: "installer object with every mirror replaced by the customer's",
+			objects: []client.Object{idmsObject(idmsName,
+				customerMirror("ocp-release"), customerMirror("ocp-release-nightly"), customerMirror("ocp-v4.0-art-dev"))},
+		},
+		{
+			name: "installer object with one entry replaced by the customer's and one removed",
+			objects: []client.Object{idmsObject(idmsName,
+				customerMirror("ocp-release"),
+				idmsEntry("ocp-v4.0-art-dev", testACRDomain+"/openshift-release-dev/ocp-v4.0-art-dev"))},
+		},
+		{
+			name: "same sources in a separate customer object",
+			objects: []client.Object{
+				idmsObject("customer", customerMirror("ocp-release"), customerMirror("ocp-release-nightly"), customerMirror("ocp-v4.0-art-dev")),
+				idmsObject(idmsName, idmsEntry("ocp-release", testACRDomain+"/openshift-release-dev/ocp-release")),
+			},
+		},
+		{
+			name: "customer object for one source, installer object missing",
+			objects: []client.Object{
+				idmsObject("customer", customerMirror("ocp-release")),
+			},
+		},
+		{
+			name: "entry without mirrors in the installer object",
+			objects: []client.Object{idmsObject(idmsName,
+				configv1.ImageDigestMirrors{Source: "quay.io/openshift-release-dev/ocp-release"})},
+			emptyEntrySource: "quay.io/openshift-release-dev/ocp-release",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := require.New(t)
+			_, log := testlog.LogForTesting(t)
+
+			cl := testclienthelper.NewAROFakeClientBuilder(append([]client.Object{idmsTestCluster(nil, testACRDomain)}, tt.objects...)...).Build()
+			w := NewIDMSWorkaround(log, cl)
+
+			snapshot := func() map[string]configv1.ImageDigestMirrorSetSpec {
+				list := &configv1.ImageDigestMirrorSetList{}
+				r.NoError(cl.List(t.Context(), list))
+				out := map[string]configv1.ImageDigestMirrorSetSpec{}
+				for _, i := range list.Items {
+					out[i.Name] = i.Spec
+				}
+				return out
+			}
+
+			before := snapshot()
+			r.NoError(w.Ensure(t.Context()))
+			first := snapshot()
+			for range 3 {
+				r.NoError(w.Ensure(t.Context()))
+			}
+			r.Equal(first, snapshot(), "further reconciles must be no-ops")
+
+			// Every entry which existed before is still there, unmodified.
+			for name, spec := range before {
+				r.Subset(first[name].ImageDigestMirrors, spec.ImageDigestMirrors, "%s: existing entries must be preserved", name)
+				r.Equal(spec.ImageDigestMirrors, first[name].ImageDigestMirrors[:len(spec.ImageDigestMirrors)], "%s: existing entries must keep their order", name)
+			}
+			// Customer-owned objects are untouched.
+			for name, spec := range before {
+				if name != idmsName {
+					r.Equal(spec, first[name], "%s: customer object must not change", name)
+				}
+			}
+
+			sources := map[string]int{}
+			mirrors := map[string]int{}
+			for _, e := range first[idmsName].ImageDigestMirrors {
+				sources[e.Source]++
+				for _, m := range e.Mirrors {
+					mirrors[e.Source+" -> "+string(m)]++
+				}
+			}
+			for s, n := range sources {
+				if s == tt.emptyEntrySource {
+					continue
+				}
+				r.Equal(1, n, "source %s appears %d times in %s", s, n, idmsName)
+			}
+			for m, n := range mirrors {
+				r.Equal(1, n, "mirror %s appears %d times in %s", m, n, idmsName)
+			}
+		})
+	}
 }
