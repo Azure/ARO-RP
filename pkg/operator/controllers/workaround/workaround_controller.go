@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -105,11 +106,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 
 // SetupWithManager setup our manager
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&arov1alpha1.Cluster{}, builder.WithPredicates(predicate.And(predicates.AROCluster, predicate.GenerationChangedPredicate{}))).
 		Watches(&configv1.ClusterVersion{}, &handler.EnqueueRequestForObject{}, builder.WithPredicates(predicates.ClusterVersion)).
-		// re-reconcile quickly if the ImageDigestMirrorSet is deleted or changed
-		Watches(&configv1.ImageDigestMirrorSet{}, &handler.EnqueueRequestForObject{}).
-		Named(ControllerName).
-		Complete(r)
+		Named(ControllerName)
+
+	// ImageDigestMirrorSet only exists from 4.13. Watching a kind the cluster
+	// does not serve would fail the cache sync and crash the operator.
+	gk := configv1.GroupVersion.WithKind("ImageDigestMirrorSet").GroupKind()
+	_, err := mgr.GetRESTMapper().RESTMapping(gk, configv1.GroupVersion.Version)
+	switch {
+	case meta.IsNoMatchError(err):
+		r.log.Info("skipping ImageDigestMirrorSet watch because the API is unavailable")
+	case err != nil:
+		return fmt.Errorf("mapping ImageDigestMirrorSet API: %w", err)
+	default:
+		// re-reconcile quickly if an ImageDigestMirrorSet is changed or deleted
+		b = b.Watches(&configv1.ImageDigestMirrorSet{}, &handler.EnqueueRequestForObject{})
+	}
+
+	return b.Complete(r)
 }
