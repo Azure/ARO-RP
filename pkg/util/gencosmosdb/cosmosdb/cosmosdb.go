@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/ugorji/go/codec"
 
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -85,23 +86,39 @@ func RetryOnPreconditionFailed(ctx context.Context, f func(context.Context) erro
 }
 
 func (c *databaseClient) do(ctx context.Context, method, path, resourceType, resourceLink string, expectedStatusCode int, in, out any, headers http.Header) error {
+	if c.maxRetries <= 0 {
+		return nil
+	}
 	var resp *http.Response
-	var err error
-
-	for retry := 0; retry < c.maxRetries; retry++ {
-		resp, err = c._do(ctx, method, path, resourceType, resourceLink, expectedStatusCode, in, out, headers)
-		if !IsErrorStatusCode(err, http.StatusTooManyRequests) {
-			break
+	var responseErr error
+	var delay time.Duration
+	retry := 0
+	err := wait.DelayFunc(func() time.Duration { return delay }).Until(ctx, true, true, func(ctx context.Context) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
-
-		c.log.Warnf("%s %s: attempt %d: %s", method, path, retry, err)
+		resp, responseErr = c._do(ctx, method, path, resourceType, resourceLink, expectedStatusCode, in, out, headers)
+		if !IsErrorStatusCode(responseErr, http.StatusTooManyRequests) || retry == c.maxRetries-1 {
+			return true, nil
+		}
 
 		ms, err2 := strconv.ParseInt(resp.Header.Get("x-ms-retry-after-ms"), 10, 0)
 		if err2 != nil {
-			return err2
+			return false, err2
 		}
-
-		time.Sleep(time.Duration(ms) * time.Millisecond)
+		delay = time.Duration(ms) * time.Millisecond
+		c.log.WithFields(logrus.Fields{
+			"method":         method,
+			"resource_type":  resourceType,
+			"attempt":        retry + 1,
+			"status_code":    http.StatusTooManyRequests,
+			"retry_after_ms": ms,
+		}).Warn("Cosmos request throttled; retrying")
+		retry++
+		return false, nil
+	})
+	if err != nil {
+		return err
 	}
 
 	if resp != nil && headers != nil {
@@ -111,7 +128,7 @@ func (c *databaseClient) do(ctx context.Context, method, path, resourceType, res
 		maps.Copy(headers, resp.Header)
 	}
 
-	return err
+	return responseErr
 }
 
 func (c *databaseClient) _do(ctx context.Context, method, path, resourceType, resourceLink string, expectedStatusCode int, in, out any, headers http.Header) (*http.Response, error) {
