@@ -74,7 +74,7 @@ func (c *openShiftVersions) Get(ctx context.Context, id string) (*api.OpenShiftV
 func (c *openShiftVersions) Patch(ctx context.Context, id string, f func(*api.OpenShiftVersionDocument) error) (*api.OpenShiftVersionDocument, error) {
 	var doc *api.OpenShiftVersionDocument
 
-	err := cosmosdb.RetryOnPreconditionFailed(func() (err error) {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) (err error) {
 		doc, err = c.Get(ctx, id)
 		if err != nil {
 			return

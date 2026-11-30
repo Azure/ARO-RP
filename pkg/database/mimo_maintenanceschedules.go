@@ -102,7 +102,7 @@ func (c *maintenanceSchedules) Update(ctx context.Context, doc *api.MaintenanceS
 func (c *maintenanceSchedules) patch(ctx context.Context, id string, f MaintenanceScheduleDocumentMutator, options *cosmosdb.Options) (*api.MaintenanceScheduleDocument, error) {
 	var doc *api.MaintenanceScheduleDocument
 
-	err := cosmosdb.RetryOnPreconditionFailed(func() (err error) {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) (err error) {
 		doc, err = c.Get(ctx, id)
 		if err != nil {
 			return
