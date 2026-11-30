@@ -8,19 +8,152 @@ package cosmosdb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/ugorji/go/codec"
+
+	testlog "github.com/Azure/ARO-RP/test/util/log"
 )
 
 type testOutput struct {
 	Message string `json:"message"`
+}
+
+type retryTransport func(*http.Request) (*http.Response, error)
+
+func (f retryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestDoThrottlingRetries(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		statuses     []int
+		retryAfter   string
+		retryAfters  []string
+		cancelBefore bool
+		cancelWait   bool
+		wantError    error
+		wantStatus   int
+		wantAttempts int
+		wantDuration time.Duration
+		wantHeader   string
+	}{
+		{name: "success", statuses: []int{http.StatusOK}, wantAttempts: 1, wantHeader: "1"},
+		{name: "server delay then success", statuses: []int{http.StatusTooManyRequests, http.StatusOK}, retryAfter: "250", wantAttempts: 2, wantDuration: 250 * time.Millisecond, wantHeader: "2"},
+		{name: "updated server delay on each retry", statuses: []int{http.StatusTooManyRequests, http.StatusTooManyRequests, http.StatusOK}, retryAfters: []string{"100", "400", ""}, wantAttempts: 3, wantDuration: 500 * time.Millisecond, wantHeader: "3"},
+		{name: "zero server delay", statuses: []int{http.StatusTooManyRequests, http.StatusOK}, retryAfter: "0", wantAttempts: 2, wantHeader: "2"},
+		{name: "exhaustion has no final wait", statuses: []int{http.StatusTooManyRequests, http.StatusTooManyRequests, http.StatusTooManyRequests}, retryAfter: "250", wantStatus: http.StatusTooManyRequests, wantAttempts: 3, wantDuration: 500 * time.Millisecond, wantHeader: "3"},
+		{name: "non-throttling error stops retries", statuses: []int{http.StatusInternalServerError}, wantStatus: http.StatusInternalServerError, wantAttempts: 1, wantHeader: "1"},
+		{name: "failure after throttling", statuses: []int{http.StatusTooManyRequests, http.StatusForbidden}, retryAfter: "250", wantStatus: http.StatusForbidden, wantAttempts: 2, wantDuration: 250 * time.Millisecond, wantHeader: "2"},
+		{name: "cancelled before request", cancelBefore: true, wantError: context.Canceled},
+		{name: "cancelled during server delay", statuses: []int{http.StatusTooManyRequests}, retryAfter: "60000", cancelWait: true, wantError: context.Canceled, wantAttempts: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tt.cancelBefore {
+					cancel()
+				}
+				attempts := 0
+				hook, log := testlog.LogForTesting(t)
+				client := &databaseClient{
+					log:              log,
+					jsonHandle:       &codec.JsonHandle{},
+					databaseHostname: "test.documents.azure.com",
+					maxRetries:       3,
+					hc: &http.Client{Transport: retryTransport(func(r *http.Request) (*http.Response, error) {
+						attempts++
+						if attempts > len(tt.statuses) {
+							t.Error("unexpected request")
+							return nil, errors.New("unexpected request")
+						}
+						if r.Context() != ctx {
+							t.Error("request did not preserve caller context")
+						}
+						if got := r.Header.Get("If-Match"); got != "version-1" {
+							t.Errorf("If-Match: want version-1, got %q", got)
+						}
+						body, err := io.ReadAll(r.Body)
+						if err != nil {
+							return nil, err
+						}
+						if string(body) != `{"id":"billing-id"}` {
+							t.Errorf("unexpected request body: %s", body)
+						}
+						retryAfter := tt.retryAfter
+						if len(tt.retryAfters) != 0 {
+							retryAfter = tt.retryAfters[attempts-1]
+						}
+						return &http.Response{
+							StatusCode: tt.statuses[attempts-1],
+							Header: http.Header{
+								"Content-Type":        {"application/json"},
+								"X-Ms-Retry-After-Ms": {retryAfter},
+								"X-Test-Attempt":      {strconv.Itoa(attempts)},
+							},
+							Body: io.NopCloser(strings.NewReader(`{"code":"test-error","message":"sensitive-response-marker"}`)),
+						}, nil
+					})},
+				}
+				headers := http.Header{"If-Match": {"version-1"}}
+				start := time.Now()
+				var err error
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					err = client.do(ctx, http.MethodPut, "test", "docs", "test", http.StatusOK, map[string]string{"id": "billing-id"}, nil, headers)
+				}()
+				if tt.cancelWait {
+					synctest.Wait()
+					cancel()
+				}
+				<-done
+				if tt.wantStatus != 0 {
+					if !IsErrorStatusCode(err, tt.wantStatus) {
+						t.Errorf("want status %d, got %v", tt.wantStatus, err)
+					}
+				} else if !errors.Is(err, tt.wantError) {
+					t.Errorf("want error %v, got %v", tt.wantError, err)
+				}
+				if attempts != tt.wantAttempts {
+					t.Errorf("want %d attempts, got %d", tt.wantAttempts, attempts)
+				}
+				if elapsed := time.Since(start); elapsed != tt.wantDuration {
+					t.Errorf("want duration %s, got %s", tt.wantDuration, elapsed)
+				}
+				if got := headers.Get("X-Test-Attempt"); got != tt.wantHeader {
+					t.Errorf("response header: want %q, got %q", tt.wantHeader, got)
+				}
+				wantLogs := 0
+				for i := 0; i < attempts && i < client.maxRetries-1; i++ {
+					if tt.statuses[i] == http.StatusTooManyRequests {
+						wantLogs++
+					}
+				}
+				if got := len(hook.AllEntries()); got != wantLogs {
+					t.Errorf("want %d retry logs, got %d", wantLogs, got)
+				}
+				for _, entry := range hook.AllEntries() {
+					if strings.Contains(entry.Message, "sensitive-response-marker") || strings.Contains(fmt.Sprint(entry.Data), "sensitive-response-marker") {
+						t.Error("retry log contains response message")
+					}
+					if entry.Message != "Cosmos request throttled; retrying" || entry.Data["status_code"] != http.StatusTooManyRequests || entry.Data["resource_type"] != "docs" {
+						t.Errorf("retry log is missing throttling context: %v", entry)
+					}
+				}
+			})
+		})
+	}
 }
 
 func TestRetryOnPreconditionFailed(t *testing.T) {
