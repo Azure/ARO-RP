@@ -6,6 +6,8 @@ package workaround
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -109,8 +111,9 @@ func idmsEnabled(flags arov1alpha1.OperatorFlags) bool {
 }
 
 // Ensure implements [Workaround]. It never modifies or removes anything that
-// already declares a mirror: a source that is already mirrored by any
-// ImageDigestMirrorSet or ImageContentSourcePolicy is left alone.
+// already declares a mirror: a source that is already mirrored, directly or by
+// a parent scope, by any ImageDigestMirrorSet or ImageContentSourcePolicy is
+// left alone.
 func (w *idmsWorkaround) Ensure(ctx context.Context) error {
 	cluster := &arov1alpha1.Cluster{}
 	err := w.client.Get(ctx, types.NamespacedName{Name: arov1alpha1.SingletonClusterName}, cluster)
@@ -122,7 +125,7 @@ func (w *idmsWorkaround) Ensure(ctx context.Context) error {
 		return nil
 	}
 
-	mirrored, err := w.mirroredSources(ctx)
+	mirroredSources, err := w.mirroredSources(ctx)
 	if err != nil {
 		return err
 	}
@@ -130,7 +133,11 @@ func (w *idmsWorkaround) Ensure(ctx context.Context) error {
 	var missing []configv1.ImageDigestMirrors
 	for _, repo := range idmsRepositories {
 		source := idmsSourceRegistry + "/" + repo
-		if mirrored[source] {
+		// A mirror declared for the repository itself or for a parent scope
+		// (registry, namespace or wildcard) already applies to it. Adding a
+		// repository-specific entry of our own would be the longest match and
+		// so take precedence over, and bypass the policy of, the customer's.
+		if slices.ContainsFunc(mirroredSources, func(declared string) bool { return sourceCovers(declared, source) }) {
 			continue
 		}
 
@@ -169,10 +176,10 @@ func (w *idmsWorkaround) Remove(ctx context.Context) error {
 	return nil
 }
 
-// mirroredSources returns the set of sources which have at least one mirror
-// declared in any ImageDigestMirrorSet or ImageContentSourcePolicy.
-func (w *idmsWorkaround) mirroredSources(ctx context.Context) (map[string]bool, error) {
-	mirrored := map[string]bool{}
+// mirroredSources returns the sources which have at least one mirror declared
+// in any ImageDigestMirrorSet or ImageContentSourcePolicy.
+func (w *idmsWorkaround) mirroredSources(ctx context.Context) ([]string, error) {
+	var sources []string
 
 	idmsList := &configv1.ImageDigestMirrorSetList{}
 	err := w.client.List(ctx, idmsList)
@@ -182,7 +189,7 @@ func (w *idmsWorkaround) mirroredSources(ctx context.Context) (map[string]bool, 
 	for _, idms := range idmsList.Items {
 		for _, m := range idms.Spec.ImageDigestMirrors {
 			if len(m.Mirrors) > 0 {
-				mirrored[m.Source] = true
+				sources = append(sources, m.Source)
 			}
 		}
 	}
@@ -197,10 +204,37 @@ func (w *idmsWorkaround) mirroredSources(ctx context.Context) (map[string]bool, 
 	for _, icsp := range icspList.Items {
 		for _, m := range icsp.Spec.RepositoryDigestMirrors {
 			if len(m.Mirrors) > 0 {
-				mirrored[m.Source] = true
+				sources = append(sources, m.Source)
 			}
 		}
 	}
 
-	return mirrored, nil
+	return sources, nil
+}
+
+// sourceCovers reports whether a mirror declared for source declared applies to
+// the repository target. It follows the source formats of the API, which are
+// the registries.conf prefix rules used by CRI-O:
+//
+//   - host[:port], host[:port]/namespace[/namespace...] or
+//     host[:port]/namespace[/namespace...]/repo covers target when it is equal
+//     to it or a parent of it, split on "/" boundaries (so quay.io/openshift
+//     does not cover quay.io/openshift-release-dev)
+//   - *.host covers the subdomains of host, but not host itself
+func sourceCovers(declared, target string) bool {
+	declared = strings.TrimSuffix(strings.ToLower(declared), "/")
+	target = strings.ToLower(target)
+
+	if declared == "" {
+		return false
+	}
+
+	if suffix, ok := strings.CutPrefix(declared, "*"); ok {
+		host, _, _ := strings.Cut(target, "/")
+		host, _, _ = strings.Cut(host, ":")
+
+		return strings.HasPrefix(suffix, ".") && len(host) > len(suffix) && strings.HasSuffix(host, suffix)
+	}
+
+	return target == declared || strings.HasPrefix(target, declared+"/")
 }
