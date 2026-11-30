@@ -8,6 +8,7 @@ receivers:
       - id: kubenswrapper-multiline
         type: recombine
         if: body["SYSLOG_IDENTIFIER"] == "kubenswrapper"
+        source_identifier: body["SYSLOG_IDENTIFIER"]
         combine_field: body.MESSAGE
         is_first_entry: body["MESSAGE"] matches "^[^\\s]"
   file_log/containers:
