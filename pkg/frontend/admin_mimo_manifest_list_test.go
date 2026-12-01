@@ -335,7 +335,7 @@ func TestMIMOListManifests(t *testing.T) {
 			wantStatusCode: http.StatusOK,
 		},
 		{
-			name: "before only with explicit after excludes out of range",
+			name: "completed out of range excluded",
 			fixtures: func(f *testdatabase.Fixture) {
 				f.AddOpenShiftClusterDocuments(&api.OpenShiftClusterDocument{
 					Key: strings.ToLower(resourceID),
