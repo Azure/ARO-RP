@@ -79,21 +79,6 @@ func (c *internalVersionsClient[ClientVersion, ApiVersion]) List(ctx context.Con
 	return r, nil
 }
 
-// We use JSON marshaling/unmarshaling to convert between our "external/versioned" Version struct in pkg/api,
-// and the struct in the generated clients
-func (c *internalVersionsClient[ClientVersion, ApiVersion]) toExternal(oc *api.OpenShiftVersion) (*ClientVersion, error) {
-	apiExt := c.converter.ToExternal(oc)
-	ocExt := new(ClientVersion)
-
-	data, err := json.Marshal(apiExt)
-	if err != nil {
-		return ocExt, err
-	}
-
-	err = json.Unmarshal(data, &ocExt)
-	return ocExt, err
-}
-
 func (c *internalVersionsClient[ClientVersion, ApiVersion]) toInternal(ocExt ClientVersion) (*api.OpenShiftVersion, error) {
 	oc := &api.OpenShiftVersion{}
 	apiExt := new(ApiVersion)
