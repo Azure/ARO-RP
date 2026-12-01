@@ -22,14 +22,14 @@ type Manager interface {
 }
 
 type manager struct {
-	billingDB database.Billing
-	log       *logrus.Entry
+	billingClient cosmosdb.BillingDocumentClient
+	log           *logrus.Entry
 }
 
-func NewManager(env env.Interface, billing database.Billing, sub database.Subscriptions, log *logrus.Entry) (Manager, error) {
+func NewManager(env env.Interface, billing cosmosdb.BillingDocumentClient, sub database.Subscriptions, log *logrus.Entry) (Manager, error) {
 	return &manager{
-		billingDB: billing,
-		log:       log,
+		billingClient: billing,
+		log:           log,
 	}, nil
 }
 
@@ -48,7 +48,11 @@ func (m *manager) logForDoc(doc *api.OpenShiftClusterDocument) *logrus.Entry {
 }
 
 func (m *manager) Ensure(ctx context.Context, doc *api.OpenShiftClusterDocument, sub *api.SubscriptionDocument) error {
-	_, err := m.billingDB.Create(ctx, &api.BillingDocument{
+	log := m.logForDoc(doc)
+	// Reuse the cluster document ID as both the billing document ID and partition key.
+	// The setCreationBillingTimeStamp pre-trigger sets billing.creationTime during
+	// the database write, tying the billing start time to creation of the persisted record.
+	_, err := m.billingClient.Create(ctx, doc.ID, &api.BillingDocument{
 		ID:                        doc.ID,
 		Key:                       doc.Key,
 		ClusterResourceGroupIDKey: doc.ClusterResourceGroupIDKey,
@@ -57,32 +61,49 @@ func (m *manager) Ensure(ctx context.Context, doc *api.OpenShiftClusterDocument,
 			TenantID: sub.Subscription.Properties.TenantID,
 			Location: doc.OpenShiftCluster.Location,
 		},
-	})
+	}, &cosmosdb.Options{PreTriggers: []string{"setCreationBillingTimeStamp"}})
 	if err, ok := err.(*cosmosdb.Error); ok &&
 		err.StatusCode == http.StatusConflict {
-		m.logForDoc(doc).Print("billing record already present in DB")
+		// Repeated provisioning must preserve the original start time and billing progress.
+		log.Print("billing record already present in DB")
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 
-	m.logForDoc(doc).Print("billing record created in DB")
+	log.Print("billing record created in DB")
 	return nil
 }
 
-func (m *manager) Delete(ctx context.Context, doc *api.OpenShiftClusterDocument) error {
-	m.logForDoc(doc).Print("updating billing record with deletion time")
-	_, err := m.billingDB.MarkForDeletion(ctx, doc.ID)
+// Delete retains the billing record so outstanding usage can be processed after cluster deletion.
+func (m *manager) Delete(ctx context.Context, clusterDoc *api.OpenShiftClusterDocument) error {
+	log := m.logForDoc(clusterDoc)
+	// Concurrent billing progress does not invalidate cluster deletion. Reread on
+	// conflict to preserve that progress.
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) error {
+		// Billing records use the cluster document ID as both their ID and partition key.
+		billingDoc, err := m.billingClient.Get(ctx, clusterDoc.ID, clusterDoc.ID, nil)
+		if err != nil {
+			return err
+		}
+		// The setDeletionBillingTimeStamp pre-trigger sets billing.deletionTime using
+		// Cosmos's server time only if unset, so retries preserve the original billing end time.
+		_, err = m.billingClient.Replace(ctx, billingDoc.ID, billingDoc, &cosmosdb.Options{
+			PreTriggers: []string{"setDeletionBillingTimeStamp"},
+			NoETag:      false,
+		})
+		return err
+	})
 	if cosmosdb.IsErrorStatusCode(err, http.StatusNotFound) {
-		m.logForDoc(doc).Print("billing record not found, nothing to mark for deletion")
+		log.Print("billing record not found, nothing to mark for deletion")
 		return nil
 	}
 	if err != nil {
-		m.logForDoc(doc).WithError(err).Error("failed to mark billing record for deletion")
+		log.WithError(err).Error("failed to mark billing record for deletion")
 		return err
 	}
 
-	m.logForDoc(doc).Print("billing record marked for deletion")
+	log.Print("billing record marked for deletion")
 	return nil
 }

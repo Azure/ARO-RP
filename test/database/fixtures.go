@@ -9,6 +9,7 @@ import (
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	"github.com/Azure/ARO-RP/pkg/database"
+	"github.com/Azure/ARO-RP/pkg/database/cosmosdb"
 	"github.com/Azure/ARO-RP/pkg/util/uuid"
 )
 
@@ -26,7 +27,7 @@ type Fixture struct {
 	poolWorkerDocuments                      []*api.PoolWorkerDocument
 
 	openShiftClustersDatabase                database.OpenShiftClusters
-	billingDatabase                          database.Billing
+	billingDatabase                          cosmosdb.BillingDocumentClient
 	subscriptionsDatabase                    database.Subscriptions
 	asyncOperationsDatabase                  database.AsyncOperations
 	portalDatabase                           database.Portal
@@ -64,7 +65,7 @@ func (f *Fixture) WithOpenShiftClusters(db database.OpenShiftClusters) *Fixture 
 	return f
 }
 
-func (f *Fixture) WithBilling(db database.Billing) *Fixture {
+func (f *Fixture) WithBilling(db cosmosdb.BillingDocumentClient) *Fixture {
 	f.billingDatabase = db
 	return f
 }
@@ -258,7 +259,9 @@ func (f *Fixture) Create() error {
 	}
 
 	for _, i := range f.billingDocuments {
-		_, err := f.billingDatabase.Create(ctx, i)
+		_, err := f.billingDatabase.Create(ctx, i.ID, i, &cosmosdb.Options{
+			PreTriggers: []string{"setCreationBillingTimeStamp"},
+		})
 		if err != nil {
 			return err
 		}

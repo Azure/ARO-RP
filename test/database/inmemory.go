@@ -51,11 +51,10 @@ func NewFakePoolWorkersWithExistingClient(client *cosmosdb.FakePoolWorkerDocumen
 	return database.NewPoolWorkersWithProvidedClient(client, uuid.DefaultGenerator.Generate())
 }
 
-func NewFakeBilling() (db database.Billing, client *cosmosdb.FakeBillingDocumentClient) {
-	client = cosmosdb.NewFakeBillingDocumentClient(jsonHandle)
+func NewFakeBilling() *cosmosdb.FakeBillingDocumentClient {
+	client := cosmosdb.NewFakeBillingDocumentClient(jsonHandle)
 	injectBilling(client)
-	db = database.NewBillingWithProvidedClient(client)
-	return db, client
+	return client
 }
 
 func NewFakeAsyncOperations() (db database.AsyncOperations, client *cosmosdb.FakeAsyncOperationDocumentClient) {
