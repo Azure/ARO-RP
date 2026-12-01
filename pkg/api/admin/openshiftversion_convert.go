@@ -23,16 +23,6 @@ func (openShiftVersionConverter) ToExternal(v *api.OpenShiftVersion) any {
 			Enabled:           v.Properties.Enabled,
 			Default:           v.Properties.Default,
 		},
-		Name: v.Name,
-		Type: v.Type,
-	}
-
-	if out.Name == "" {
-		out.Name = v.Properties.Version
-	}
-
-	if out.Type == "" {
-		out.Type = api.OpenShiftVersionsType
 	}
 
 	return out
@@ -64,6 +54,4 @@ func (c openShiftVersionConverter) ToInternal(_new any, out *api.OpenShiftVersio
 	out.Properties.OpenShiftPullspec = new.Properties.OpenShiftPullspec
 	out.Properties.Version = new.Properties.Version
 	out.Properties.Default = new.Properties.Default
-	out.Name = new.Properties.Version
-	out.Type = api.OpenShiftVersionsType
 }
