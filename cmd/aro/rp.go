@@ -130,10 +130,7 @@ func rp(ctx context.Context, _log, auditLog *logrus.Entry) error {
 		return err
 	}
 
-	dbBilling, err := database.NewBilling(ctx, dbc, dbName)
-	if err != nil {
-		return err
-	}
+	dbBilling := database.NewBillingClient(dbc, dbName)
 
 	dbGateway, err := database.NewGateway(ctx, dbc, dbName)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sirupsen/logrus"
@@ -49,7 +50,10 @@ func (f *frontend) _getAdminBillingDocument(ctx context.Context, r *http.Request
 		return nil, api.NewCloudError(http.StatusInternalServerError, api.CloudErrorCodeInternalServerError, "", err.Error())
 	}
 
-	doc, err := dbBilling.Get(ctx, billingDocId)
+	if billingDocId != strings.ToLower(billingDocId) {
+		return nil, api.NewCloudError(http.StatusNotFound, api.CloudErrorCodeNotFound, "", fmt.Sprintf("billing document not found: id %q is not lower case", billingDocId))
+	}
+	doc, err := dbBilling.Get(ctx, billingDocId, billingDocId, nil)
 	if err != nil {
 		return nil, api.NewCloudError(http.StatusNotFound, api.CloudErrorCodeNotFound, "", fmt.Sprintf("billing document not found: %s", err.Error()))
 	}
