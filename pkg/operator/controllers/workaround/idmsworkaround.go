@@ -164,6 +164,15 @@ func (w *idmsWorkaround) Ensure(ctx context.Context) error {
 		return err
 	}
 
+	missing = slices.DeleteFunc(missing, func(candidate configv1.ImageDigestMirrors) bool {
+		return slices.ContainsFunc(idms.Spec.ImageDigestMirrors, func(existing configv1.ImageDigestMirrors) bool {
+			return len(existing.Mirrors) > 0 && sourceCovers(existing.Source, candidate.Source)
+		})
+	})
+	if len(missing) == 0 {
+		return nil
+	}
+
 	w.log.Infof("adding %d missing source(s) to ImageDigestMirrorSet %s", len(missing), idmsName)
 	idms.Spec.ImageDigestMirrors = append(idms.Spec.ImageDigestMirrors, missing...)
 	return w.client.Update(ctx, idms)
