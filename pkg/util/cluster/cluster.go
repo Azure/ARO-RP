@@ -96,6 +96,7 @@ type Cluster struct {
 	deployments              features.DeploymentsClient
 	groups                   features.ResourceGroupsClient
 	openshiftclusters        InternalClient
+	openshiftversions        InternalVersionsClient
 	securitygroups           armnetwork.SecurityGroupsClient
 	subnets                  armnetwork.SubnetsClient
 	routetables              armnetwork.RouteTablesClient
@@ -296,6 +297,16 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		converter:      api.APIs[v20250725.APIVersion].OpenShiftClusterConverter,
 	}
 
+	externalVersionsClient, err := utilarmredhatopenshift.NewOpenShiftVersionsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
+	if err != nil {
+		return nil, err
+	}
+
+	versionClient := &internalVersionsClient[armredhatopenshift.OpenShiftVersion, v20250725.OpenShiftVersion]{
+		externalVersionsClient: externalVersionsClient,
+		converter:              api.APIs[v20250725.APIVersion].OpenShiftVersionConverter,
+	}
+
 	c := &Cluster{
 		log:                log,
 		Config:             conf,
@@ -306,6 +317,7 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		deployments:              features.NewDeploymentsClient(&azEnvironment, conf.SubscriptionID, authorizer),
 		groups:                   features.NewResourceGroupsClient(&azEnvironment, conf.SubscriptionID, authorizer),
 		openshiftclusters:        clusterClient,
+		openshiftversions:        versionClient,
 		securitygroups:           securityGroupsClient,
 		subnets:                  subnetsClient,
 		routetables:              routeTablesClient,
@@ -1197,6 +1209,36 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 				return err
 			}
 		}
+
+		if !versionExists {
+			// Poll the external API for the OpenShiftVersion to be picked up by
+			// the changefeeds. Since this only happens in local development
+			// mode there is only one RP instance, so we don't have to worry
+			// about this pass checking and then the install being serviced by
+			// another frontend/backend.
+			err = wait.PollUntilContextTimeout(
+				ctx,
+				time.Second,
+				time.Minute,
+				false,
+				func(ctx context.Context) (done bool, err error) {
+					r, innerErr := c.openshiftversions.List(ctx, c.Config.Location)
+					if innerErr != nil {
+						return false, innerErr
+					}
+
+					for _, ver := range r {
+						if ver.Name == c.Config.OCPVersion {
+							c.log.Infof("found applied version %s", c.Config.OCPVersion)
+							return true, nil
+						}
+					}
+					return false, nil
+				})
+			if err != nil {
+				return fmt.Errorf("while waiting for the version to be updated in the API: %w", err)
+			}
+		}
 	}
 
 	masterIdx := 0
@@ -1388,11 +1430,6 @@ func (c *Cluster) putStreamInCosmosDB(ctx context.Context, ver version.Stream) e
 		return err
 	}
 	defer resp.Body.Close()
-
-	// Wait 10s for the changefeed polling for OpenShiftVersions to update, as
-	// this is simpler than polling /admin/versions and only needs to happen
-	// when we create/update the version
-	time.Sleep(10 * time.Second)
 
 	return nil
 }
