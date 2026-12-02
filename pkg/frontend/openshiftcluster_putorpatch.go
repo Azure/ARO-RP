@@ -85,7 +85,7 @@ func (f *frontend) putOrPatchOpenShiftCluster(w http.ResponseWriter, r *http.Req
 		identityURL,
 		identityTenantID,
 	}
-	err := cosmosdb.RetryOnPreconditionFailed(func() error {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) error {
 		var err error
 		b, err = f._putOrPatchOpenShiftCluster(ctx, log, putOrPatchClusterParameters)
 		return err

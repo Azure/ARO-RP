@@ -13,12 +13,16 @@ import (
 )
 
 func fakeBillingCreationTimestampTrigger(ctx context.Context, doc *api.BillingDocument) error {
-	doc.Billing.CreationTime = int(time.Now().Unix())
+	if doc.Billing.CreationTime == 0 {
+		doc.Billing.CreationTime = int(time.Now().Unix())
+	}
 	return nil
 }
 
 func fakeBillingDeletionTimestampTrigger(ctx context.Context, doc *api.BillingDocument) error {
-	doc.Billing.DeletionTime = int(time.Now().Unix())
+	if doc.Billing.DeletionTime == 0 {
+		doc.Billing.DeletionTime = int(time.Now().Unix())
+	}
 	return nil
 }
 

@@ -87,7 +87,6 @@ type testInfra struct {
 	asyncOperationsClient                    *cosmosdb.FakeAsyncOperationDocumentClient
 	asyncOperationsDatabase                  database.AsyncOperations
 	billingClient                            *cosmosdb.FakeBillingDocumentClient
-	billingDatabase                          database.Billing
 	subscriptionsClient                      *cosmosdb.FakeSubscriptionDocumentClient
 	subscriptionsDatabase                    database.Subscriptions
 	openShiftVersionsClient                  *cosmosdb.FakeOpenShiftVersionDocumentClient
@@ -188,9 +187,9 @@ func (ti *testInfra) WithOpenShiftClusters() *testInfra {
 }
 
 func (ti *testInfra) WithBilling() *testInfra {
-	ti.billingDatabase, ti.billingClient = testdatabase.NewFakeBilling()
-	ti.fixture.WithBilling(ti.billingDatabase)
-	ti.dbGroup.WithBilling(ti.billingDatabase)
+	ti.billingClient = testdatabase.NewFakeBilling()
+	ti.fixture.WithBilling(ti.billingClient)
+	ti.dbGroup.WithBilling(ti.billingClient)
 	return ti
 }
 

@@ -38,7 +38,7 @@ func (f *frontend) getAdminBillingDocuments(w http.ResponseWriter, r *http.Reque
 	}
 
 	b, err := f._getBillingDocuments(ctx, r, apiVersion.BillingDocumentConverter, func(skipToken string) (cosmosdb.BillingDocumentIterator, error) {
-		return dbBilling.List(skipToken), nil
+		return dbBilling.List(&cosmosdb.Options{Continuation: skipToken}), nil
 	})
 
 	adminReply(log, w, nil, b, err)

@@ -70,7 +70,7 @@ func (c *asyncOperations) Get(ctx context.Context, id string) (*api.AsyncOperati
 func (c *asyncOperations) Patch(ctx context.Context, id string, f func(*api.AsyncOperationDocument) error) (*api.AsyncOperationDocument, error) {
 	var doc *api.AsyncOperationDocument
 
-	err := cosmosdb.RetryOnPreconditionFailed(func() (err error) {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) (err error) {
 		doc, err = c.Get(ctx, id)
 		if err != nil {
 			return

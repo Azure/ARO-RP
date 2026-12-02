@@ -79,7 +79,7 @@ func (c *poolWorkers) get(ctx context.Context, poolWorkerType api.PoolWorkerType
 func (c *poolWorkers) patch(ctx context.Context, poolWorkerType api.PoolWorkerType, id string, f func(*api.PoolWorkerDocument) error, options *cosmosdb.Options) (*api.PoolWorkerDocument, error) {
 	var doc *api.PoolWorkerDocument
 
-	err := cosmosdb.RetryOnPreconditionFailed(func() (err error) {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) (err error) {
 		doc, err = c.get(ctx, poolWorkerType, id)
 		if err != nil {
 			return
