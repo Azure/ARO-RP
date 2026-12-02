@@ -165,13 +165,6 @@
                 "description": "Containers DNS server IP address."
             }
         },
-        "dockerBridgeCidr": {
-            "type": "string",
-            "defaultValue": "172.17.0.1/16",
-            "metadata": {
-                "description": "A CIDR notation IP for Docker bridge."
-            }
-        },
         "nodePoolEnableAutoScaling": {
             "defaultValue": true,
             "type": "bool",
@@ -539,7 +532,7 @@
             }
         },
         {
-            "apiVersion": "2022-03-01",
+            "apiVersion": "2026-09-01",
             "type": "Microsoft.ContainerService/managedClusters",
             "location": "[resourceGroup().location]",
             "name": "[parameters('aksClusterName')]",
@@ -599,8 +592,7 @@
                 "networkProfile": {
                     "networkPlugin": "[parameters('networkPlugin')]",
                     "serviceCidr": "[parameters('serviceCidr')]",
-                    "dnsServiceIP": "[parameters('dnsServiceIP')]",
-                    "dockerBridgeCidr": "[parameters('dockerBridgeCidr')]"
+                    "dnsServiceIP": "[parameters('dnsServiceIP')]"
                 },
                 "aadProfile": {
                     "managed": true,
@@ -617,7 +609,8 @@
                     "max-graceful-termination-sec": "[parameters('autoScalerProfileMaxGracefulTerminationSec')]"
                 },
                 "autoUpgradeProfile": {
-                    "upgradeChannel": "node-image"
+                    "nodeOSUpgradeChannel": "SecurityPatch",
+                    "upgradeChannel": "stable"
                 }
             }
         },
