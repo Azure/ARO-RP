@@ -3,7 +3,11 @@ package database
 // Copyright (c) Microsoft Corporation.
 // Licensed under the Apache License 2.0.
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/Azure/ARO-RP/pkg/database/cosmosdb"
+)
 
 type DatabaseGroupWithOpenShiftClusters interface {
 	OpenShiftClusters() (OpenShiftClusters, error)
@@ -26,7 +30,7 @@ type DatabaseGroupWithAsyncOperations interface {
 }
 
 type DatabaseGroupWithBilling interface {
-	Billing() (Billing, error)
+	Billing() (cosmosdb.BillingDocumentClient, error)
 }
 
 type DatabaseGroupWithPortal interface {
@@ -62,7 +66,7 @@ type DatabaseGroup interface {
 	WithOpenShiftVersions(db OpenShiftVersions) DatabaseGroup
 	WithPlatformWorkloadIdentityRoleSets(db PlatformWorkloadIdentityRoleSets) DatabaseGroup
 	WithAsyncOperations(db AsyncOperations) DatabaseGroup
-	WithBilling(db Billing) DatabaseGroup
+	WithBilling(db cosmosdb.BillingDocumentClient) DatabaseGroup
 	WithPortal(db Portal) DatabaseGroup
 	WithMaintenanceManifests(db MaintenanceManifests) DatabaseGroup
 	WithMaintenanceSchedules(db MaintenanceSchedules) DatabaseGroup
@@ -75,7 +79,7 @@ type dbGroup struct {
 	platformWorkloadIdentityRoleSets PlatformWorkloadIdentityRoleSets
 	openShiftVersions                OpenShiftVersions
 	asyncOperations                  AsyncOperations
-	billing                          Billing
+	billing                          cosmosdb.BillingDocumentClient
 	portal                           Portal
 	maintenanceManifests             MaintenanceManifests
 	maintenanceSchedules             MaintenanceSchedules
@@ -142,14 +146,14 @@ func (d *dbGroup) WithAsyncOperations(db AsyncOperations) DatabaseGroup {
 	return d
 }
 
-func (d *dbGroup) Billing() (Billing, error) {
+func (d *dbGroup) Billing() (cosmosdb.BillingDocumentClient, error) {
 	if d.billing == nil {
 		return nil, errors.New("no Billing database client set")
 	}
 	return d.billing, nil
 }
 
-func (d *dbGroup) WithBilling(db Billing) DatabaseGroup {
+func (d *dbGroup) WithBilling(db cosmosdb.BillingDocumentClient) DatabaseGroup {
 	d.billing = db
 	return d
 }

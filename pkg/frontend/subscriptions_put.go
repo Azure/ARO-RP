@@ -22,7 +22,7 @@ func (f *frontend) putSubscription(w http.ResponseWriter, r *http.Request) {
 	log := ctx.Value(middleware.ContextKeyLog).(*logrus.Entry)
 
 	var b []byte
-	err := cosmosdb.RetryOnPreconditionFailed(func() error {
+	err := cosmosdb.RetryOnPreconditionFailed(ctx, func(ctx context.Context) error {
 		var err error
 		b, err = f._putSubscription(ctx, r)
 		return err
