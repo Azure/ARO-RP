@@ -54,4 +54,6 @@ func (c openShiftVersionConverter) ToInternal(_new any, out *api.OpenShiftVersio
 	out.Properties.OpenShiftPullspec = new.Properties.OpenShiftPullspec
 	out.Properties.Version = new.Properties.Version
 	out.Properties.Default = new.Properties.Default
+	out.Name = new.Properties.Version
+	out.Type = api.OpenShiftVersionsType
 }
