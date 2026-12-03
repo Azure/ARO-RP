@@ -84,13 +84,6 @@
                 "description": "Configure all linux machines with the SSH RSA public key string. Your key should include three parts, for example 'ssh-rsa AAAAB...snip...UcyupgH azureuser@linuxvm'"
             }
         },
-        "kubernetesVersion": {
-            "defaultValue": "1.32.6",
-            "type": "string",
-            "metadata": {
-                "description": "The version of Kubernetes."
-            }
-        },
         "networkPlugin": {
             "allowedValues": [
                 "azure",
@@ -556,7 +549,6 @@
                         "enabled": true
                     }
                 },
-                "kubernetesVersion": "[parameters('kubernetesVersion')]",
                 "enableRBAC": "[parameters('enableRBAC')]",
                 "dnsPrefix": "[parameters('dnsPrefix')]",
                 "linuxProfile": {
@@ -574,7 +566,6 @@
                         "name": "systempool",
                         "osType": "Linux",
                         "mode": "System",
-                        "orchestratorVersion": "[parameters('kubernetesVersion')]",
                         "enableAutoScaling": "[parameters('nodePoolEnableAutoScaling')]",
                         "enableEncryptionAtHost": true,
                         "enableFIPS": true,
