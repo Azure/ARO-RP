@@ -225,22 +225,6 @@ receivers:
           authenticator: gatewayauth
 
 exporters:
-  otlp/cluster-mdsd:
-    endpoint: host.containers.internal:2020
-    tls:
-      insecure: true
-    # Gateway Otel Collector runs alongside mission-critical workloads:
-    # allow only a very small retry budget, then fail fast.
-    retry_on_failure:
-      enabled: true
-      initial_interval: 1s
-      max_interval: 1s
-      max_elapsed_time: 2s
-    sending_queue:
-      enabled: true
-      queue_size: 128
-      num_consumers: 2
-
   azuredataexplorer/containers:
     cluster_uri: \"${GATEWAYOTELKUSTOINGESTIONENDPOINT}\"
     managed_identity_id: \"${GATEWAYCLIENTID}\"
@@ -343,11 +327,6 @@ service:
     - health_check
     - gatewayauth
   pipelines:
-    logs/mdsd:
-      receivers: [otlp]
-      processors: [memory_limiter, attributes/cluster, batch]
-      exporters: [otlp/cluster-mdsd]
-
     logs/kusto-router:
       receivers: [otlp]
       processors: [memory_limiter, attributes/cluster]
