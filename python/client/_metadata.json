@@ -1,0 +1,6 @@
+{
+  "apiVersion": "2026-08-26-preview",
+  "apiVersions": {
+    "Microsoft.RedHatOpenShift": "2026-08-26-preview"
+  }
+}
