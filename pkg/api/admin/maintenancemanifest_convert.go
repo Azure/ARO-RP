@@ -4,6 +4,8 @@ package admin
 // Licensed under the Apache License 2.0.
 
 import (
+	"time"
+
 	"github.com/Azure/ARO-RP/pkg/api"
 )
 
@@ -26,8 +28,10 @@ func (m maintenanceManifestConverter) ToExternal(d *api.MaintenanceManifestDocum
 		CreatedBySchedule: MIMOScheduleID(d.MaintenanceManifest.CreatedBySchedule),
 		Priority:          d.MaintenanceManifest.Priority,
 
-		RunAfter:  d.MaintenanceManifest.RunAfter,
-		RunBefore: d.MaintenanceManifest.RunBefore,
+		RunAfter:      d.MaintenanceManifest.RunAfter,
+		RunAfterTime:  time.Unix(d.MaintenanceManifest.RunAfter, 0).UTC().Format(time.RFC3339),
+		RunBefore:     d.MaintenanceManifest.RunBefore,
+		RunBeforeTime: time.Unix(d.MaintenanceManifest.RunBefore, 0).UTC().Format(time.RFC3339),
 	}
 }
 
