@@ -156,9 +156,44 @@ func TestDoThrottlingRetries(t *testing.T) {
 	}
 }
 
+func TestIsErrorStatusCode(t *testing.T) {
+	conflict := &Error{StatusCode: http.StatusPreconditionFailed}
+	for _, tt := range []struct {
+		name   string
+		err    error
+		status int
+		want   bool
+	}{
+		{name: "nil", status: http.StatusPreconditionFailed},
+		{name: "unrelated error", err: errors.New("operation failed"), status: http.StatusPreconditionFailed},
+		{name: "direct match", err: conflict, status: http.StatusPreconditionFailed, want: true},
+		{name: "different status", err: conflict, status: http.StatusNotFound},
+		{name: "wrapped match", err: fmt.Errorf("replace: %w", conflict), status: http.StatusPreconditionFailed, want: true},
+		{name: "nested wrapped match", err: fmt.Errorf("reconcile: %w", fmt.Errorf("replace: %w", conflict)), status: http.StatusPreconditionFailed, want: true},
+		{name: "wrapped different status", err: fmt.Errorf("replace: %w", conflict), status: http.StatusNotFound},
+		{name: "joined conflict and failure", err: errors.Join(conflict, errors.New("cleanup failed")), status: http.StatusPreconditionFailed},
+		{name: "joined failure and conflict", err: errors.Join(errors.New("cleanup failed"), conflict), status: http.StatusPreconditionFailed},
+		{name: "joined different Cosmos statuses", err: errors.Join(conflict, &Error{StatusCode: http.StatusNotFound}), status: http.StatusPreconditionFailed},
+		{name: "joined conflicts", err: errors.Join(conflict, conflict), status: http.StatusPreconditionFailed},
+		{name: "single joined cause", err: errors.Join(conflict), status: http.StatusPreconditionFailed},
+		{name: "wrapped aggregate", err: fmt.Errorf("reconcile: %w", errors.Join(conflict, errors.New("cleanup failed"))), status: http.StatusPreconditionFailed},
+		{name: "multiple wrapped causes", err: fmt.Errorf("replace: %w; cleanup: %w", conflict, errors.New("cleanup failed")), status: http.StatusPreconditionFailed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsErrorStatusCode(tt.err, tt.status); got != tt.want {
+				t.Errorf("want status match %t, got %t", tt.want, got)
+			}
+		})
+	}
+}
+
 func TestRetryOnPreconditionFailed(t *testing.T) {
 	conflict := &Error{StatusCode: http.StatusPreconditionFailed}
 	failure := errors.New("operation failed")
+	wrappedConflict := fmt.Errorf("replacing billing document: %w", conflict)
+	wrappedFailure := fmt.Errorf("reading billing document: %w", failure)
+	joinedFailure := errors.Join(wrappedConflict, failure)
+	wrappedJoinedFailure := fmt.Errorf("reconcile billing: %w", joinedFailure)
 	for _, tt := range []struct {
 		name         string
 		results      []error
@@ -171,11 +206,17 @@ func TestRetryOnPreconditionFailed(t *testing.T) {
 	}{
 		{name: "success", results: []error{nil}, wantAttempts: 1},
 		{name: "non-conflict error", results: []error{failure}, wantError: failure, wantAttempts: 1},
+		{name: "wrapped non-conflict error", results: []error{wrappedFailure}, wantError: wrappedFailure, wantAttempts: 1},
+		{name: "joined conflict is returned without retry", results: []error{joinedFailure}, wantError: joinedFailure, wantAttempts: 1},
+		{name: "wrapped aggregate is returned without retry", results: []error{wrappedJoinedFailure}, wantError: wrappedJoinedFailure, wantAttempts: 1},
+		{name: "wrapped conflict then success", results: []error{wrappedConflict, nil}, wantAttempts: 2, minDuration: 100 * time.Millisecond, maxDuration: 110 * time.Millisecond},
+		{name: "wrapped conflict exhaustion preserves context", results: []error{wrappedConflict, wrappedConflict, wrappedConflict, wrappedConflict, wrappedConflict}, wantError: wrappedConflict, wantAttempts: 5, minDuration: 1500 * time.Millisecond, maxDuration: 1650 * time.Millisecond},
 		{name: "conflicts then success", results: []error{conflict, conflict, nil}, wantAttempts: 3, minDuration: 300 * time.Millisecond, maxDuration: 330 * time.Millisecond},
 		{name: "failure after conflict", results: []error{conflict, failure}, wantError: failure, wantAttempts: 2, minDuration: 100 * time.Millisecond, maxDuration: 110 * time.Millisecond},
 		{name: "exhaustion has no final sleep", results: []error{conflict, conflict, conflict, conflict, conflict}, wantError: conflict, wantAttempts: 5, minDuration: 1500 * time.Millisecond, maxDuration: 1650 * time.Millisecond},
 		{name: "cancelled before first attempt", cancelBefore: true, wantError: context.Canceled},
 		{name: "cancelled during wait", results: []error{conflict}, cancelWait: true, wantError: context.Canceled, wantAttempts: 1},
+		{name: "cancelled during wrapped conflict wait", results: []error{wrappedConflict}, cancelWait: true, wantError: context.Canceled, wantAttempts: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
