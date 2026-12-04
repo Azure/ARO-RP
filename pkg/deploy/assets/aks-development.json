@@ -84,13 +84,6 @@
                 "description": "Configure all linux machines with the SSH RSA public key string. Your key should include three parts, for example 'ssh-rsa AAAAB...snip...UcyupgH azureuser@linuxvm'"
             }
         },
-        "kubernetesVersion": {
-            "defaultValue": "1.32.6",
-            "type": "string",
-            "metadata": {
-                "description": "The version of Kubernetes."
-            }
-        },
         "networkPlugin": {
             "allowedValues": [
                 "azure",
@@ -163,13 +156,6 @@
             "defaultValue": "10.130.0.10",
             "metadata": {
                 "description": "Containers DNS server IP address."
-            }
-        },
-        "dockerBridgeCidr": {
-            "type": "string",
-            "defaultValue": "172.17.0.1/16",
-            "metadata": {
-                "description": "A CIDR notation IP for Docker bridge."
             }
         },
         "nodePoolEnableAutoScaling": {
@@ -539,7 +525,7 @@
             }
         },
         {
-            "apiVersion": "2022-03-01",
+            "apiVersion": "2026-09-01",
             "type": "Microsoft.ContainerService/managedClusters",
             "location": "[resourceGroup().location]",
             "name": "[parameters('aksClusterName')]",
@@ -563,7 +549,6 @@
                         "enabled": true
                     }
                 },
-                "kubernetesVersion": "[parameters('kubernetesVersion')]",
                 "enableRBAC": "[parameters('enableRBAC')]",
                 "dnsPrefix": "[parameters('dnsPrefix')]",
                 "linuxProfile": {
@@ -581,7 +566,6 @@
                         "name": "systempool",
                         "osType": "Linux",
                         "mode": "System",
-                        "orchestratorVersion": "[parameters('kubernetesVersion')]",
                         "enableAutoScaling": "[parameters('nodePoolEnableAutoScaling')]",
                         "enableEncryptionAtHost": true,
                         "enableFIPS": true,
@@ -599,8 +583,7 @@
                 "networkProfile": {
                     "networkPlugin": "[parameters('networkPlugin')]",
                     "serviceCidr": "[parameters('serviceCidr')]",
-                    "dnsServiceIP": "[parameters('dnsServiceIP')]",
-                    "dockerBridgeCidr": "[parameters('dockerBridgeCidr')]"
+                    "dnsServiceIP": "[parameters('dnsServiceIP')]"
                 },
                 "aadProfile": {
                     "managed": true,
@@ -617,7 +600,8 @@
                     "max-graceful-termination-sec": "[parameters('autoScalerProfileMaxGracefulTerminationSec')]"
                 },
                 "autoUpgradeProfile": {
-                    "upgradeChannel": "node-image"
+                    "nodeOSUpgradeChannel": "SecurityPatch",
+                    "upgradeChannel": "stable"
                 }
             }
         },
