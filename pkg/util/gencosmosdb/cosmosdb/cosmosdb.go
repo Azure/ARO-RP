@@ -6,6 +6,7 @@ package cosmosdb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -41,11 +42,14 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%d %s: %s", e.StatusCode, e.Code, e.Message)
 }
 
-// IsErrorStatusCode returns true if err is of type Error and its StatusCode
-// matches statusCode
+// IsErrorStatusCode checks a Cosmos error's status through single-error wrappers.
+// It returns false for joined errors, which callers must handle separately.
 func IsErrorStatusCode(err error, statusCode int) bool {
-	if err, ok := err.(*Error); ok {
-		return err.StatusCode == statusCode
+	for err != nil {
+		if serviceErr, ok := err.(*Error); ok {
+			return serviceErr.StatusCode == statusCode
+		}
+		err = errors.Unwrap(err)
 	}
 	return false
 }
