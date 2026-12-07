@@ -32,19 +32,20 @@ const (
 	MaintenanceManifestQueueOverallQuery              = "SELECT * FROM MaintenanceManifests doc WHERE " + manifestPendingFragment + " AND " + manifestExpiryFragment
 	MaintenanceManifestQueueLengthQuery               = "SELECT VALUE COUNT(1) FROM MaintenanceManifests doc WHERE " + manifestPendingFragment + " AND " + manifestExpiryFragment + " AND " + manifestFetchOnlyRunAfterFragment
 
-	// List API time filters. Query text is fixed so fake Cosmos handlers can match exactly.
-	// Parameter.Value is a string in this client, so StringToNumber is required for numeric compare.
-	// Pending/InProgress manifests are always included so fleet cancellation never misses a live task.
-	manifestActiveStateFragment = `doc.maintenanceManifest.state IN ("Pending", "InProgress")`
-
-	MaintenanceManifestQueryForClusterAfter = MaintenanceManifestQueryForCluster +
-		" AND (" + manifestActiveStateFragment + " OR doc.maintenanceManifest.runAfter >= StringToNumber(@after))"
-	MaintenanceManifestQueryForClusterAfterBefore = MaintenanceManifestQueryForCluster +
-		" AND (" + manifestActiveStateFragment + " OR (doc.maintenanceManifest.runAfter >= StringToNumber(@after) AND doc.maintenanceManifest.runAfter <= StringToNumber(@before)))"
-
 	MaintenanceManifestGetFutureForScheduleIDAndCluster = MaintenanceManifestQueryForCluster + " AND " + manifestPendingFragment + " AND " + manifestFetchOnlyByScheduleID + " AND " + manifestFetchOnlyRunAfterInFutureFragment
 	MaintenanceManifestGetFutureForScheduleID           = "SELECT * FROM MaintenanceManifests doc WHERE " + manifestPendingFragment + " AND " + manifestFetchOnlyByScheduleID + " AND " + manifestFetchOnlyRunAfterInFutureFragment
 )
+
+// List API time filters. Query text is fixed so fake Cosmos handlers can match exactly.
+// Parameter.Value is a string in this client, so StringToNumber is required for numeric compare.
+// Pending/InProgress manifests are always included so fleet cancellation never misses a live task.
+var manifestActiveStateFragment = fmt.Sprintf(`doc.maintenanceManifest.state IN (%q, %q)`, api.MaintenanceManifestStatePending, api.MaintenanceManifestStateInProgress)
+
+var MaintenanceManifestQueryForClusterAfter = MaintenanceManifestQueryForCluster +
+	" AND (" + manifestActiveStateFragment + " OR doc.maintenanceManifest.runAfter >= StringToNumber(@after))"
+
+var MaintenanceManifestQueryForClusterAfterBefore = MaintenanceManifestQueryForCluster +
+	" AND (" + manifestActiveStateFragment + " OR (doc.maintenanceManifest.runAfter >= StringToNumber(@after) AND doc.maintenanceManifest.runAfter <= StringToNumber(@before)))"
 
 // MaintenanceManifestListOptions controls time filtering for cluster manifest list queries.
 // After is required (the list handler defaults it to now-30d when the client omits after/before).

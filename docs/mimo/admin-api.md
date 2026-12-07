@@ -15,7 +15,9 @@ Returns a list of MIMO maintenance manifests for the cluster.
 | `after` | int64 (unix seconds) | `now - 30 days` (`0` when only `before` is set) | Inclusive lower bound on `runAfter` |
 | `before` | int64 (unix seconds) | none | Inclusive upper bound on `runAfter` |
 
-When neither `after` nor `before` is provided, `after` defaults to `now - 30 days`. When only `before` is provided, `after` defaults to `0` (full history up to `before`). Manifests in active states (**Pending** or **InProgress**) are always returned regardless of the time window, so that fleet cancellation tooling (e.g. `fleet-certificate-rotation.ps1 -action cancel`) that lists via this endpoint never misses a live task. Pass `after=0` to retrieve the full history.
+When neither `after` nor `before` is provided, `after` defaults to `now - 30 days`. When only `before` is provided, `after` defaults to `0` (full history up to `before`). Manifests in active states (**Pending** or **InProgress**) are always returned regardless of the time window, so that fleet cancellation tooling (e.g. `fleet-certificate-rotation.ps1 -action cancel`) that lists via this endpoint never misses a live task.
+
+**Note:** Terminal-state manifests (**Failed**, **RetriesExceeded**, **TimedOut**) older than 30 days are excluded from the default view. To retrieve the full history including old errors — for example, when debugging why a maintenance task did not run — pass `after=0`.
 
 The `after` and `before` values are **Unix epoch seconds** (seconds since 1970-01-01 UTC). To convert a date to epoch seconds:
 
@@ -45,7 +47,7 @@ curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegrou
 curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegroups/RESOURCE_GROUP/providers/microsoft.redhatopenshift/openshiftclusters/CLUSTER_NAME/maintenancemanifests?api-version=admin&after=$(date -u -d '7 days ago' +%s)"
 ```
 
-#### Retrieve full history
+#### Retrieve full history (including old Failed, RetriesExceeded, TimedOut)
 
 ```sh
 curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegroups/RESOURCE_GROUP/providers/microsoft.redhatopenshift/openshiftclusters/CLUSTER_NAME/maintenancemanifests?api-version=admin&after=0"
