@@ -311,6 +311,121 @@ func TestMIMOListManifests(t *testing.T) {
 			wantStatusCode: http.StatusOK,
 		},
 		{
+			name: "all old terminal states excluded",
+			fixtures: func(f *testdatabase.Fixture) {
+				f.AddOpenShiftClusterDocuments(&api.OpenShiftClusterDocument{
+					Key: strings.ToLower(resourceID),
+					OpenShiftCluster: &api.OpenShiftCluster{
+						ID:   resourceID,
+						Name: "resourceName",
+						Type: "Microsoft.RedHatOpenShift/openshiftClusters",
+					},
+				})
+				for _, state := range []api.MaintenanceManifestState{
+					api.MaintenanceManifestStateCompleted,
+					api.MaintenanceManifestStateCancelled,
+					api.MaintenanceManifestStateFailed,
+					api.MaintenanceManifestStateRetriesExceeded,
+					api.MaintenanceManifestStateTimedOut,
+				} {
+					f.AddMaintenanceManifestDocuments(&api.MaintenanceManifestDocument{
+						ClusterResourceID: strings.ToLower(resourceID),
+						MaintenanceManifest: api.MaintenanceManifest{
+							MaintenanceTaskID: api.MIMOTaskID("old-" + string(state)),
+							State:             state,
+							RunAfter:          -5183000,
+							RunBefore:         -5182000,
+						},
+					})
+				}
+			},
+			wantResponse: &admin.MaintenanceManifestList{
+				MaintenanceManifests: []*admin.MaintenanceManifest{},
+			},
+			wantStatusCode: http.StatusOK,
+		},
+		{
+			name: "after=0 retrieves all terminal states",
+			fixtures: func(f *testdatabase.Fixture) {
+				f.AddOpenShiftClusterDocuments(&api.OpenShiftClusterDocument{
+					Key: strings.ToLower(resourceID),
+					OpenShiftCluster: &api.OpenShiftCluster{
+						ID:   resourceID,
+						Name: "resourceName",
+						Type: "Microsoft.RedHatOpenShift/openshiftClusters",
+					},
+				})
+				for _, state := range []api.MaintenanceManifestState{
+					api.MaintenanceManifestStateCompleted,
+					api.MaintenanceManifestStateCancelled,
+					api.MaintenanceManifestStateFailed,
+					api.MaintenanceManifestStateRetriesExceeded,
+					api.MaintenanceManifestStateTimedOut,
+				} {
+					f.AddMaintenanceManifestDocuments(&api.MaintenanceManifestDocument{
+						ClusterResourceID: strings.ToLower(resourceID),
+						MaintenanceManifest: api.MaintenanceManifest{
+							MaintenanceTaskID: api.MIMOTaskID("old-" + string(state)),
+							State:             state,
+							RunAfter:          100,
+							RunBefore:         200,
+						},
+					})
+				}
+			},
+			queryExtra: "&after=0",
+			wantResponse: &admin.MaintenanceManifestList{
+				MaintenanceManifests: []*admin.MaintenanceManifest{
+					{
+						ID:                "07070707-0707-0707-0707-070707070001",
+						MaintenanceTaskID: "old-Completed",
+						State:             admin.MaintenanceManifestStateCompleted,
+						RunAfter:          100,
+						RunAfterTime:      "1970-01-01T00:01:40Z",
+						RunBefore:         200,
+						RunBeforeTime:     "1970-01-01T00:03:20Z",
+					},
+					{
+						ID:                "07070707-0707-0707-0707-070707070002",
+						MaintenanceTaskID: "old-Cancelled",
+						State:             admin.MaintenanceManifestStateCancelled,
+						RunAfter:          100,
+						RunAfterTime:      "1970-01-01T00:01:40Z",
+						RunBefore:         200,
+						RunBeforeTime:     "1970-01-01T00:03:20Z",
+					},
+					{
+						ID:                "07070707-0707-0707-0707-070707070003",
+						MaintenanceTaskID: "old-Failed",
+						State:             admin.MaintenanceManifestStateFailed,
+						RunAfter:          100,
+						RunAfterTime:      "1970-01-01T00:01:40Z",
+						RunBefore:         200,
+						RunBeforeTime:     "1970-01-01T00:03:20Z",
+					},
+					{
+						ID:                "07070707-0707-0707-0707-070707070004",
+						MaintenanceTaskID: "old-RetriesExceeded",
+						State:             admin.MaintenanceManifestStateRetriesExceeded,
+						RunAfter:          100,
+						RunAfterTime:      "1970-01-01T00:01:40Z",
+						RunBefore:         200,
+						RunBeforeTime:     "1970-01-01T00:03:20Z",
+					},
+					{
+						ID:                "07070707-0707-0707-0707-070707070005",
+						MaintenanceTaskID: "old-TimedOut",
+						State:             admin.MaintenanceManifestStateTimedOut,
+						RunAfter:          100,
+						RunAfterTime:      "1970-01-01T00:01:40Z",
+						RunBefore:         200,
+						RunBeforeTime:     "1970-01-01T00:03:20Z",
+					},
+				},
+			},
+			wantStatusCode: http.StatusOK,
+		},
+		{
 			name: "explicit window with old active",
 			fixtures: func(f *testdatabase.Fixture) {
 				f.AddOpenShiftClusterDocuments(&api.OpenShiftClusterDocument{

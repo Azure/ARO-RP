@@ -17,7 +17,7 @@ Returns a list of MIMO maintenance manifests for the cluster.
 
 When neither `after` nor `before` is provided, `after` defaults to `now - 30 days`. When only `before` is provided, `after` defaults to `0` (full history up to `before`). Manifests in active states (**Pending** or **InProgress**) are always returned regardless of the time window, so that fleet cancellation tooling (e.g. `fleet-certificate-rotation.ps1 -action cancel`) that lists via this endpoint never misses a live task.
 
-**Note:** Terminal-state manifests (**Failed**, **RetriesExceeded**, **TimedOut**) older than 30 days are excluded from the default view. To retrieve the full history including old errors — for example, when debugging why a maintenance task did not run — pass `after=0`.
+**Note:** All terminal-state manifests (**Completed**, **Cancelled**, **Failed**, **RetriesExceeded**, **TimedOut**) older than 30 days are excluded from the default view. To retrieve the full history — for example, when debugging why a maintenance task did not run — pass `after=0`.
 
 The `after` and `before` values are **Unix epoch seconds** (seconds since 1970-01-01 UTC). To convert a date to epoch seconds:
 
@@ -47,7 +47,7 @@ curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegrou
 curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegroups/RESOURCE_GROUP/providers/microsoft.redhatopenshift/openshiftclusters/CLUSTER_NAME/maintenancemanifests?api-version=admin&after=$(date -u -d '7 days ago' +%s)"
 ```
 
-#### Retrieve full history (including old Failed, RetriesExceeded, TimedOut)
+#### Retrieve full history (including all old terminal-state manifests)
 
 ```sh
 curl -k "https://localhost:8443/admin/subscriptions/SUBSCRIPTION_ID/resourcegroups/RESOURCE_GROUP/providers/microsoft.redhatopenshift/openshiftclusters/CLUSTER_NAME/maintenancemanifests?api-version=admin&after=0"
