@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ import (
 	"github.com/Azure/ARO-RP/pkg/env"
 	"github.com/Azure/ARO-RP/pkg/util/arm"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient"
+	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armcompute"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armkeyvault"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armnetwork"
 	armpolicy "github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armpolicy"
@@ -52,6 +54,8 @@ import (
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/mgmt/compute"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/mgmt/features"
 	"github.com/Azure/ARO-RP/pkg/util/azureerrors"
+	"github.com/Azure/ARO-RP/pkg/util/azurezones"
+	"github.com/Azure/ARO-RP/pkg/util/computeskus"
 	utilgraph "github.com/Azure/ARO-RP/pkg/util/graph"
 	"github.com/Azure/ARO-RP/pkg/util/rbac"
 	"github.com/Azure/ARO-RP/pkg/util/uuid"
@@ -111,6 +115,7 @@ type Cluster struct {
 	diskEncryptionSetsClient compute.DiskEncryptionSetsClient
 	policyAssignmentsClient  armpolicy.AssignmentsClient
 	policyDefinitionsClient  armpolicy.DefinitionsClient
+	skusClient               armcompute.ResourceSKUsClient
 }
 
 const (
@@ -157,10 +162,6 @@ func NewClusterConfigFromEnv() (*ClusterConfig, error) {
 
 	if conf.ClusterName == "" {
 		return nil, fmt.Errorf("cluster Name must be set")
-	}
-
-	if conf.Zones == "" {
-		return nil, fmt.Errorf("zones must be set")
 	}
 
 	if conf.UseWorkloadIdentity && conf.WorkloadIdentityRoles == "" {
@@ -263,6 +264,11 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		return nil, err
 	}
 
+	skusClient, err := armcompute.NewResourceSKUsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
+	if err != nil {
+		return nil, err
+	}
+
 	subnetsClient, err := armnetwork.NewSubnetsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
 	if err != nil {
 		return nil, err
@@ -335,6 +341,7 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		diskEncryptionSetsClient: diskEncryptionSetsClient,
 		policyDefinitionsClient:  policyDefinitionsClient,
 		policyAssignmentsClient:  policyAssignmentsClient,
+		skusClient:               skusClient,
 	}
 
 	if c.Config.IsCI && c.Config.IsLocalDevelopmentMode() {
@@ -858,12 +865,38 @@ func (c *Cluster) Create(ctx context.Context) error {
 
 	var zones []string
 
-	switch c.Config.Zones {
-	case "nonzonal":
+	if c.Config.Zones == "" {
+		c.log.Warn("No zones configured, using available SKU zones")
+
+		skus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, c.skusClient, c.Config.Location, c.Config.MasterVMSizes)
+		if err != nil {
+			return fmt.Errorf("error fetching SKUs: %w", err)
+		}
+
+		// don't use extended zones by default
+		azManager := azurezones.NewManager(false)
+
 		zones = []string{}
-	default:
-		// split the zones
-		zones = strings.Split(c.Config.Zones, ",")
+
+		// just collapse all the sizes down, we just care if the region has
+		// availability zones or not
+		for _, vmSize := range c.Config.MasterVMSizes {
+			sku, ok := skus[vmSize]
+			if ok {
+				zones = append(zones, computeskus.Zones(sku)...)
+			}
+		}
+		slices.Sort(zones)
+
+		zones = azManager.FilterZones(slices.Compact(zones))
+	} else {
+		switch c.Config.Zones {
+		case "nonzonal":
+			zones = []string{}
+		default:
+			// split the zones by spaces, like the az cli
+			zones = strings.Split(c.Config.Zones, " ")
+		}
 	}
 
 	// Don't install with FIPS in a local dev, non-CI environment
