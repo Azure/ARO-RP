@@ -333,10 +333,6 @@ func (o *operator) clusterObject() (*arov1alpha1.Cluster, error) {
 		cluster.Spec.OperatorFlags["aro.environment"] = o.env.EnvironmentType()
 	}
 
-	if o.oc.UsesWorkloadIdentity() {
-		cluster.Spec.OperatorFlags[pkgoperator.StorageAccountsEnabled] = pkgoperator.FlagFalse
-	}
-
 	if o.oc.Properties.NetworkProfile.GatewayPrivateEndpointIP != "" {
 		cluster.Spec.GatewayTelemetryDomain = gatewayTelemetryDomain(cluster.Spec.Location, o.env.RPParentDomainName())
 	} else {
