@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -113,11 +114,32 @@ func rangeVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcompu
 // SelectVMSkusInCurrentRegion returns the requested VM SKUs for location.
 // It early-exits once all requested SKUs are found, avoiding decoding the
 // remainder of the (potentially 100+ MB) catalog.
+//
+// If listing fails with an error wrapping io.ErrUnexpectedEOF, and only while
+// ctx is still active, the selection is restarted once from the first page;
+// anything collected by the failed attempt is discarded. The typical cause is
+// a response body cut short mid-stream, which the SDK cannot retry because the
+// streaming List decodes SKUs after the HTTP pipeline has returned.
 func SelectVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string, skuNames []string) (map[string]*sdkcompute.ResourceSKU, error) {
 	// Sort and compact so that we only have one instance of each SKU in the list
 	slices.Sort(skuNames)
 	skuNames = slices.Compact(skuNames)
 
+	vmskus, err := selectVMSkusInCurrentRegionOnce(ctx, resourceSkusClient, location, skuNames)
+	if errors.Is(err, io.ErrUnexpectedEOF) && ctx.Err() == nil {
+		vmskus, err = selectVMSkusInCurrentRegionOnce(ctx, resourceSkusClient, location, skuNames)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return vmskus, nil
+}
+
+// selectVMSkusInCurrentRegionOnce makes a single selection attempt into a
+// fresh result map. skuNames must not contain duplicates, as the early exit
+// compares counts.
+func selectVMSkusInCurrentRegionOnce(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string, skuNames []string) (map[string]*sdkcompute.ResourceSKU, error) {
 	vmskus := map[string]*sdkcompute.ResourceSKU{}
 
 	err := rangeVMSkusInCurrentRegion(ctx, resourceSkusClient, location, func(sku sdkcompute.ResourceSKU) bool {

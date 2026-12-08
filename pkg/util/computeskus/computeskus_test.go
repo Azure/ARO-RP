@@ -5,6 +5,8 @@ package computeskus
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"reflect"
 	"testing"
 
@@ -473,6 +475,23 @@ func TestSelectVMSkusInCurrentRegion(t *testing.T) {
 						}
 						yield(armcompute.ResourceSKU{}, errors.New("this is an error"))
 					})
+			},
+			wantError: "this is an error",
+		},
+		{
+			name:   "truncated listing is retried once and an error from the retry is returned",
+			vmSkus: []string{"bigmachine_v1"},
+			mocks: func(mrsc *mock_armcompute.MockResourceSKUsClient) {
+				gomock.InOrder(
+					mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+						Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+							yield(armcompute.ResourceSKU{}, fmt.Errorf("decoding resource SKUs page: %w", io.ErrUnexpectedEOF))
+						}),
+					mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+						Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+							yield(armcompute.ResourceSKU{}, errors.New("this is an error"))
+						}),
+				)
 			},
 			wantError: "this is an error",
 		},
