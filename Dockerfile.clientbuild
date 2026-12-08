@@ -1,0 +1,19 @@
+# Uses a multi-stage container build to build the RP & E2E components.
+#
+ARG BUILDER_REGISTRY
+ARG BUILDER_REPOSITORY=ubi9/go-toolset
+ARG BUILDER_TAG=latest
+FROM ${BUILDER_REGISTRY}/${BUILDER_REPOSITORY}:${BUILDER_TAG} AS builder
+
+ENV GO_COMPLIANCE_INFO=0
+USER root
+RUN mkdir -p /app
+WORKDIR /app
+
+RUN dnf install -y python3-pip
+RUN pip install uv
+
+USER 1000
+ENV GOPATH=/tmp/go
+ENV PATH=$PATH:${GOPATH}/bin/
+ENV HOME=/tmp

@@ -115,6 +115,10 @@ client-generate:
 	hack/api/generate-from-typespec.sh go-testsdk $(TYPESPEC_API_VERSION)
 	hack/api/generate-from-typespec.sh python-testsdk $(TYPESPEC_API_VERSION)
 
+client-container:
+	docker build --platform=$(PLATFORM) --network=host -f Dockerfile.clientbuild -t clientbuild --build-arg REGISTRY=$(REGISTRY) --build-arg BUILDER_REGISTRY=$(BUILDER_REGISTRY) .
+	podman run --userns=keep-id  -e HOME=/tmp/home -v ./:/app:Z clientbuild bash -c "cd /app && make client"
+
 # TODO: hard coding dev-config.yaml is clunky; it is also probably convenient to
 # override COMMIT.
 .PHONY: deploy
