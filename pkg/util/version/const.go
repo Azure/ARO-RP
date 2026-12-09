@@ -42,8 +42,8 @@ type Stream struct {
 // This default is left here ONLY for use by local development mode,
 // until we can come up with a better solution.
 var DefaultInstallStream = Stream{
-	Version:  NewVersion(4, 19, 24),
-	PullSpec: "quay.io/openshift-release-dev/ocp-release@sha256:3ef832b8bb0d56331035ba54af36c36be46d6c6dc1a41e300055692f02bb001d",
+	Version:  NewVersion(4, 21, 45),
+	PullSpec: "quay.io/openshift-release-dev/ocp-release@sha256:b22ce11f13d440f5fa9784ab20ee56e3122c9f1f7cf01e6b2281523543c25302",
 }
 
 // FluentbitImage contains the location of the Fluentbit container image
