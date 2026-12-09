@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -21,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1 "github.com/openshift/api/config/v1"
+	operatorv1 "github.com/openshift/api/operator/v1"
 
 	"github.com/Azure/ARO-RP/pkg/operator"
 	arov1alpha1 "github.com/Azure/ARO-RP/pkg/operator/apis/aro.openshift.io/v1alpha1"
@@ -45,7 +47,7 @@ type Reconciler struct {
 func NewReconciler(log *logrus.Entry, client client.Client) *Reconciler {
 	return &Reconciler{
 		log:         log,
-		workarounds: []Workaround{NewSystemReserved(log, client), NewCopyFailWorkaround(log, client), NewDirtyfragWorkaround(log, client), NewCVE202698432Workaround(log, client)},
+		workarounds: []Workaround{NewSystemReserved(log, client), NewCopyFailWorkaround(log, client), NewDirtyfragWorkaround(log, client), NewCVE202698432Workaround(log, client), NewManagedBootImagesWorkaround(log, client)},
 		client:      client,
 	}
 }
@@ -105,9 +107,24 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 
 // SetupWithManager setup our manager
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&arov1alpha1.Cluster{}, builder.WithPredicates(predicate.And(predicates.AROCluster, predicate.GenerationChangedPredicate{}))).
 		Watches(&configv1.ClusterVersion{}, &handler.EnqueueRequestForObject{}, builder.WithPredicates(predicates.ClusterVersion)).
-		Named(ControllerName).
-		Complete(r)
+		Named(ControllerName)
+
+	// MachineConfiguration is not served on every cluster this operator runs on.
+	// Watching a kind the cluster does not serve would fail the cache sync and crash the operator.
+	gk := operatorv1.GroupVersion.WithKind("MachineConfiguration").GroupKind()
+	_, err := mgr.GetRESTMapper().RESTMapping(gk, operatorv1.GroupVersion.Version)
+	switch {
+	case meta.IsNoMatchError(err):
+		r.log.Info("skipping MachineConfiguration watch because the API is unavailable")
+	case err != nil:
+		return fmt.Errorf("mapping MachineConfiguration API: %w", err)
+	default:
+		// re-reconcile quickly if MachineConfiguration/cluster is changed or deleted
+		b = b.Watches(&operatorv1.MachineConfiguration{}, &handler.EnqueueRequestForObject{})
+	}
+
+	return b.Complete(r)
 }
