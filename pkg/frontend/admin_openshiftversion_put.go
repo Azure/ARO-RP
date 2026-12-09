@@ -36,6 +36,15 @@ func (f *frontend) putAdminOpenShiftVersion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// The type and name fields can be unset, so use the same logic as the
+	// converter.ToExternal
+	if ext.Type == "" {
+		ext.Type = api.OpenShiftVersionsType
+	}
+	if ext.Name == "" {
+		ext.Name = ext.Properties.Version
+	}
+
 	dbOpenShiftVersions, err := f.dbGroup.OpenShiftVersions()
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, api.CloudErrorCodeInternalServerError, "", err.Error())

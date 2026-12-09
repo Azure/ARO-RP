@@ -45,6 +45,11 @@ func (sv openShiftVersionStaticValidator) validate(new *OpenShiftVersion) error 
 	if new.Properties.OpenShiftPullspec == "" {
 		return api.NewCloudError(http.StatusBadRequest, api.CloudErrorCodeInvalidParameter, "properties.openShiftPullspec", "Must be provided")
 	}
+
+	if new.Properties.Version != new.Name {
+		return api.NewCloudError(http.StatusBadRequest, api.CloudErrorCodeInvalidParameter, "properties.version", "Must match name")
+	}
+
 	return nil
 }
 
