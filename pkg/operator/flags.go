@@ -41,6 +41,7 @@ const (
 	DirtyfragWorkaroundEnabled          = "aro.workaround.dirtyfrag.enabled"
 	CVE202698432WorkaroundEnabled       = "aro.workaround.cve-2026-98432.enabled"
 	ManagedBootImagesWorkaroundEnabled  = "aro.workaround.managedbootimages.enabled"
+	IDMSWorkaroundEnabled               = "aro.workaround.idms.enabled"
 	AutosizedNodesEnabled               = "aro.autosizednodes.enabled"
 	MuoEnabled                          = "rh.srep.muo.enabled"
 	MuoManaged                          = "rh.srep.muo.managed"
@@ -114,6 +115,7 @@ func DefaultOperatorFlags() map[string]string {
 		DirtyfragWorkaroundEnabled:         FlagTrue,
 		CVE202698432WorkaroundEnabled:      FlagTrue,
 		ManagedBootImagesWorkaroundEnabled: FlagTrue,
+		IDMSWorkaroundEnabled:              FlagTrue,
 		AutosizedNodesEnabled:              FlagTrue,
 		MuoEnabled:                         FlagTrue,
 		MuoManaged:                         FlagTrue,

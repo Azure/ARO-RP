@@ -47,7 +47,7 @@ type Reconciler struct {
 func NewReconciler(log *logrus.Entry, client client.Client) *Reconciler {
 	return &Reconciler{
 		log:         log,
-		workarounds: []Workaround{NewSystemReserved(log, client), NewCopyFailWorkaround(log, client), NewDirtyfragWorkaround(log, client), NewCVE202698432Workaround(log, client), NewManagedBootImagesWorkaround(log, client)},
+		workarounds: []Workaround{NewSystemReserved(log, client), NewCopyFailWorkaround(log, client), NewDirtyfragWorkaround(log, client), NewCVE202698432Workaround(log, client), NewManagedBootImagesWorkaround(log, client), NewIDMSWorkaround(log, client)},
 		client:      client,
 	}
 }
@@ -124,6 +124,20 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	default:
 		// re-reconcile quickly if MachineConfiguration/cluster is changed or deleted
 		b = b.Watches(&operatorv1.MachineConfiguration{}, &handler.EnqueueRequestForObject{})
+	}
+
+	// ImageDigestMirrorSet only exists from 4.13. Watching a kind the cluster
+	// does not serve would fail the cache sync and crash the operator.
+	gk = configv1.GroupVersion.WithKind("ImageDigestMirrorSet").GroupKind()
+	_, err = mgr.GetRESTMapper().RESTMapping(gk, configv1.GroupVersion.Version)
+	switch {
+	case meta.IsNoMatchError(err):
+		r.log.Info("skipping ImageDigestMirrorSet watch because the API is unavailable")
+	case err != nil:
+		return fmt.Errorf("mapping ImageDigestMirrorSet API: %w", err)
+	default:
+		// re-reconcile quickly if an ImageDigestMirrorSet is changed or deleted
+		b = b.Watches(&configv1.ImageDigestMirrorSet{}, &handler.EnqueueRequestForObject{})
 	}
 
 	return b.Complete(r)
