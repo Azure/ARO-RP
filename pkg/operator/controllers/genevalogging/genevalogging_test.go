@@ -169,6 +169,47 @@ func TestOTelConfigOTTLExpressionsAreBalanced(t *testing.T) {
 	}
 }
 
+func TestOTelConfigJournaldRecombineSetsSourceIdentifier(t *testing.T) {
+	for _, profile := range []otelProfile{otelProfileMaxLogs, otelProfileReducedLogs, otelProfileMinimalLogs} {
+		for _, isControlPlane := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/cp=%v", profile, isControlPlane), func(t *testing.T) {
+				rendered, err := renderOTelConfig(profile, isControlPlane)
+				if err != nil {
+					t.Fatalf("renderOTelConfig(%q, %v): %v", profile, isControlPlane, err)
+				}
+
+				var cfg struct {
+					Receivers struct {
+						Journald struct {
+							Operators []map[string]any `json:"operators"`
+						} `json:"journald"`
+					} `json:"receivers"`
+				}
+				if err := yaml.Unmarshal([]byte(rendered), &cfg); err != nil {
+					t.Fatalf("rendered config is not valid YAML: %v", err)
+				}
+
+				var found bool
+				for _, op := range cfg.Receivers.Journald.Operators {
+					if op["id"] != "kubenswrapper-multiline" {
+						continue
+					}
+					found = true
+					if op["type"] != "recombine" {
+						t.Fatalf("kubenswrapper-multiline type = %v, want recombine", op["type"])
+					}
+					if got, want := op["source_identifier"], `body["SYSLOG_IDENTIFIER"]`; got != want {
+						t.Fatalf("kubenswrapper-multiline source_identifier = %v, want %v", got, want)
+					}
+				}
+				if !found {
+					t.Fatal("journald receiver is missing the kubenswrapper-multiline operator")
+				}
+			})
+		}
+	}
+}
+
 func TestKeepOnlyHighSignalExprParensBalanced(t *testing.T) {
 	for _, isControlPlane := range []bool{true, false} {
 		t.Run(fmt.Sprintf("cp=%v", isControlPlane), func(t *testing.T) {
