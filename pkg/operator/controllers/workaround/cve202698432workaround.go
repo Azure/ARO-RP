@@ -54,6 +54,16 @@ type cve202698432workaround struct {
 
 var _ Workaround = &cve202698432workaround{}
 
+var cve202698432FixedPatchVersions = map[string]version.Version{
+	"4.22": version.NewVersion(4, 22, 22),
+	"4.21": version.NewVersion(4, 21, 42),
+	"4.20": version.NewVersion(4, 20, 46),
+	"4.19": version.NewVersion(4, 19, 55),
+	"4.18": version.NewVersion(4, 18, 60),
+	"4.17": version.NewVersion(4, 17, 60),
+	"4.16": version.NewVersion(4, 16, 75),
+}
+
 func NewCVE202698432Workaround(log *logrus.Entry, client client.Client) *cve202698432workaround {
 	ch := clienthelper.NewWithClient(log, client)
 	return &cve202698432workaround{log: log, ch: ch, marshal: json.Marshal}
@@ -61,8 +71,12 @@ func NewCVE202698432Workaround(log *logrus.Entry, client client.Client) *cve2026
 
 // IsRequired implements [Workaround].
 func (a *cve202698432workaround) IsRequired(ctx context.Context, clusterVersion version.Version, cluster *v1alpha1.Cluster) (bool, error) {
-	// No OpenShift release contains the fix yet, so this applies to all versions.
-	return cluster.Spec.OperatorFlags.GetSimpleBoolean(operator.CVE202698432WorkaroundEnabled), nil
+	if !cluster.Spec.OperatorFlags.GetSimpleBoolean(operator.CVE202698432WorkaroundEnabled) {
+		return false, nil
+	}
+
+	fixedPatchVersion, ok := cve202698432FixedPatchVersions[clusterVersion.MinorVersion()]
+	return ok && clusterVersion.Lt(fixedPatchVersion), nil
 }
 
 // Ensure implements [Workaround].
