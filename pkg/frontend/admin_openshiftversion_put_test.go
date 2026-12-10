@@ -29,7 +29,7 @@ func TestOpenShiftVersionPut(t *testing.T) {
 
 	for _, tt := range []*test{
 		{
-			name: "updating known version",
+			name: "updating known version (without name/type)",
 			fixture: func(f *testdatabase.Fixture) {
 				f.AddOpenShiftVersionDocuments(
 					&api.OpenShiftVersionDocument{
@@ -52,8 +52,6 @@ func TestOpenShiftVersionPut(t *testing.T) {
 					OpenShiftPullspec: "c:c/d",
 					InstallerPullspec: "d:d/e",
 				},
-				Name: "4.10.0",
-				Type: api.OpenShiftVersionsType,
 			},
 			wantStatusCode: http.StatusOK,
 			wantResponse: &admin.OpenShiftVersion{
@@ -143,7 +141,7 @@ func TestOpenShiftVersionPut(t *testing.T) {
 			},
 		},
 		{
-			name: "creating new version",
+			name: "creating new version (w/o name/type)",
 			fixture: func(f *testdatabase.Fixture) {
 				f.AddOpenShiftVersionDocuments(
 					&api.OpenShiftVersionDocument{
@@ -166,6 +164,73 @@ func TestOpenShiftVersionPut(t *testing.T) {
 					OpenShiftPullspec: "f:f/g",
 					InstallerPullspec: "g:g/h",
 				},
+			},
+			wantStatusCode: http.StatusCreated,
+			wantResponse: &admin.OpenShiftVersion{
+				Properties: admin.OpenShiftVersionProperties{
+					Version:           "4.10.1",
+					Enabled:           true,
+					Default:           false,
+					OpenShiftPullspec: "f:f/g",
+					InstallerPullspec: "g:g/h",
+				},
+				Name: "4.10.1",
+				Type: api.OpenShiftVersionsType,
+			},
+			wantDocuments: []*api.OpenShiftVersionDocument{
+				{
+					ID: "07070707-0707-0707-0707-070707070001",
+					OpenShiftVersion: &api.OpenShiftVersion{
+						Properties: api.OpenShiftVersionProperties{
+							Version:           "4.10.0",
+							Enabled:           true,
+							Default:           false,
+							OpenShiftPullspec: "a:a/b",
+						},
+					},
+				},
+				{
+					ID: "07070707-0707-0707-0707-070707070002",
+					OpenShiftVersion: &api.OpenShiftVersion{
+						Properties: api.OpenShiftVersionProperties{
+							Version:           "4.10.1",
+							Enabled:           true,
+							Default:           false,
+							OpenShiftPullspec: "f:f/g",
+							InstallerPullspec: "g:g/h",
+						},
+						Name: "4.10.1",
+						Type: api.OpenShiftVersionsType,
+					},
+				},
+			},
+		},
+		{
+			name: "creating new version (with name/type)",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddOpenShiftVersionDocuments(
+					&api.OpenShiftVersionDocument{
+						OpenShiftVersion: &api.OpenShiftVersion{
+							Properties: api.OpenShiftVersionProperties{
+								Version:           "4.10.0",
+								Enabled:           true,
+								Default:           false,
+								OpenShiftPullspec: "a:a/b",
+							},
+						},
+					},
+				)
+			},
+			body: &admin.OpenShiftVersion{
+				Properties: admin.OpenShiftVersionProperties{
+					Version:           "4.10.1",
+					Enabled:           true,
+					Default:           false,
+					OpenShiftPullspec: "f:f/g",
+					InstallerPullspec: "g:g/h",
+				},
+				Name: "4.10.1",
+				Type: api.OpenShiftVersionsType,
 			},
 			wantStatusCode: http.StatusCreated,
 			wantResponse: &admin.OpenShiftVersion{

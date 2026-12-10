@@ -24,6 +24,20 @@ func (f *frontend) getAdminPlatformWorkloadIdentityRoleSets(w http.ResponseWrite
 
 	converter := f.apis[admin.APIVersion].PlatformWorkloadIdentityRoleSetConverter
 
+	// Check if this should come from the live DB or via the changefeed
+	fromChangefeed := r.URL.Query().Get("changefeed") != ""
+
+	if fromChangefeed {
+		roleSets := f.getAvailablePlatformWorkloadIdentityRoleSets()
+		sort.Slice(roleSets, func(i, j int) bool {
+			return version.CreateSemverFromMinorVersionString(roleSets[i].Properties.OpenShiftVersion).LessThan(*version.CreateSemverFromMinorVersionString(roleSets[j].Properties.OpenShiftVersion))
+		})
+
+		b, err := json.MarshalIndent(converter.ToExternalList(roleSets), "", "    ")
+		adminReply(log, w, nil, b, err)
+		return
+	}
+
 	dbPlatformWorkloadIdentityRoleSets, err := f.dbGroup.PlatformWorkloadIdentityRoleSets()
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, api.CloudErrorCodeInternalServerError, "", err.Error())

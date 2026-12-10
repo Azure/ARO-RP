@@ -98,7 +98,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			},
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -187,7 +187,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			},
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -215,7 +215,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 					},
 				},
 				{
-					ID: "08080808-0808-0808-0808-080808080002",
+					ID: "09090909-0909-0909-0909-090909090002",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.15",
@@ -293,7 +293,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.openShiftVersion: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -360,7 +360,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles: Must be provided and must be non-empty",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -436,7 +436,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles[0].operatorName: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -512,7 +512,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles[0].roleDefinitionName: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -588,7 +588,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles[0].roleDefinitionId: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -662,7 +662,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles[0].serviceAccounts: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
@@ -735,7 +735,7 @@ func TestPlatformWorkloadIdentityRoleSetPut(t *testing.T) {
 			wantError:      "400: InvalidParameter: properties.platformWorkloadIdentityRoles[0].roleDefinitionId, properties.platformWorkloadIdentityRoles[0].serviceAccounts: Must be provided",
 			wantDocuments: []*api.PlatformWorkloadIdentityRoleSetDocument{
 				{
-					ID: "08080808-0808-0808-0808-080808080001",
+					ID: "09090909-0909-0909-0909-090909090001",
 					PlatformWorkloadIdentityRoleSet: &api.PlatformWorkloadIdentityRoleSet{
 						Properties: api.PlatformWorkloadIdentityRoleSetProperties{
 							OpenShiftVersion: "4.14",
