@@ -5,7 +5,8 @@ COMMIT = $(shell git rev-parse --short=7 HEAD)$(shell [[ $$(git status --porcela
 ARO_IMAGE_BASE = ${RP_IMAGE_ACR}.azurecr.io/aro
 E2E_FLAGS ?= -test.v --ginkgo.vv --ginkgo.timeout 180m --ginkgo.flake-attempts=2 --ginkgo.junit-report=e2e-report.xml
 E2E_LABEL ?= !smoke&&!regressiontest
-GO_FLAGS ?= -tags=containers_image_openpgp,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper
+GO_TAGS ?= containers_image_openpgp,exclude_graphdriver_btrfs,exclude_graphdriver_devicemapper
+GO_FLAGS ?= -tags=${GO_TAGS}
 OC ?= oc
 
 # When Go is not installed on the host (e.g., CI Docker-only jobs), provide
@@ -34,7 +35,7 @@ HOLMESGPT_BASE_REGISTRY ?= registry.access.redhat.com
 ENVTEST_KUBERNETES_VERSION=1.33.0 # 1.33, corresponds with OCP 4.20
 
 # Set this to the latest/current API version. TypeSpec only generates based on the latest API version.
-TYPESPEC_API_VERSION = v20250725
+TYPESPEC_API_VERSION = v20260826preview
 
 include .bingo/Variables.mk
 
@@ -114,6 +115,10 @@ client-generate:
 	hack/api/generate-from-typespec.sh go-testsdk $(TYPESPEC_API_VERSION)
 	hack/api/generate-from-typespec.sh python-testsdk $(TYPESPEC_API_VERSION)
 
+client-container:
+	docker build --platform=$(PLATFORM) --network=host -f Dockerfile.clientbuild -t clientbuild --build-arg REGISTRY=$(REGISTRY) --build-arg BUILDER_REGISTRY=$(BUILDER_REGISTRY) .
+	podman run --userns=keep-id  -e HOME=/tmp/home -v ./:/app:Z clientbuild bash -c "cd /app && make client"
+
 # TODO: hard coding dev-config.yaml is clunky; it is also probably convenient to
 # override COMMIT.
 .PHONY: deploy
@@ -156,7 +161,7 @@ generate-api-examples:
 
 .PHONY: swagger-checksums
 swagger-checksums:
-	hack/api/generate-swagger-checksum.sh 2020-04-30 2021-09-01-preview 2022-04-01 2022-09-04 2023-04-01 2023-07-01-preview 2023-09-04 2023-11-22 2024-08-12-preview 2025-07-25
+	hack/api/generate-swagger-checksum.sh 2020-04-30 2021-09-01-preview 2022-04-01 2022-09-04 2023-04-01 2023-07-01-preview 2023-09-04 2023-11-22 2024-08-12-preview 2025-07-25 2026-08-26-preview
 
 # TODO: This does not work outside of GOROOT. We should replace all usage of the
 # clientset with controller-runtime so we don't need to generate it.
@@ -341,11 +346,11 @@ validate-go: validate-go-action $(GOLANGCI_LINT)
 	@[ -z "$$(ls pkg/util/*.go 2>/dev/null)" ] || (echo error: go files are not allowed in pkg/util, use a subpackage; exit 1)
 	@[ -z "$$(find . -name "*:*")" ] || (echo error: filenames with colons are not allowed on Windows, please rename; exit 1)
 	@sha256sum --quiet -c .sha256sum || (echo error: client library is stale, please run make client; exit 1)
-	go test -tags e2e -run ^$$ ./test/e2e/...
+	go test -tags e2e,${GO_TAGS} -run ^$$ ./test/e2e/...
 
 .PHONY: validate-go-action
 validate-go-action: validate-imports validate-lint-go-fix validate-gh-actions
-	go run ./hack/licenses -validate -ignored-go vendor,pkg/client,.git -ignored-python python/client,.git
+	go run ./hack/licenses -validate -ignored-go vendor,pkg/client,.git
 	@[ -z "$$(ls pkg/util/*.go 2>/dev/null)" ] || (echo error: go files are not allowed in pkg/util, use a subpackage; exit 1)
 	@[ -z "$$(find . -name "*:*")" ] || (echo error: filenames with colons are not allowed on Windows, please rename; exit 1)
 	@sha256sum --quiet -c .sha256sum || (echo error: client library is stale, please run make client; exit 1)

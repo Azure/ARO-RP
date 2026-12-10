@@ -14,23 +14,17 @@ import (
 	"strings"
 )
 
-var (
-	goLicense = []byte(`// Copyright (c) Microsoft Corporation.
+var goLicense = []byte(`// Copyright (c) Microsoft Corporation.
 // Licensed under the Apache License 2.0.`)
-
-	pythonLicense = []byte(`# Copyright (c) Microsoft Corporation.
-# Licensed under the Apache License 2.0.`)
-)
 
 func main() {
 	ignoredGo := flag.String("ignored-go", "", "comma separated list of ignored directories")
-	ignoredPython := flag.String("ignored-python", "", "comma separated list of ignored directories")
 	dirs := flag.String("dirs", ".", "comma separated list of dirs to parse")
 	validateOnly := flag.Bool("validate", false, "only validates and does not modify (for CI)")
 	flag.Parse()
 
 	if *validateOnly {
-		err := validateLicenses(*ignoredGo, *ignoredPython, *dirs)
+		err := validateLicenses(*ignoredGo, *dirs)
 		if err != nil {
 			os.Exit(1)
 		}
@@ -43,12 +37,7 @@ func main() {
 }
 
 func run() error {
-	err := applyGoLicense()
-	if err != nil {
-		return err
-	}
-
-	return applyPythonLicense()
+	return applyGoLicense()
 }
 
 func applyGoLicense() error {
@@ -58,7 +47,7 @@ func applyGoLicense() error {
 		}
 
 		switch path {
-		case "pkg/client", "vendor", ".git":
+		case "pkg/client", "vendor", ".git", "node_modules":
 			return filepath.SkipDir
 		}
 
@@ -84,56 +73,6 @@ func applyGoLicense() error {
 			bb = append(bb, []byte("\n\n")...)
 			bb = append(bb, goLicense...)
 			bb = append(bb, b[i:]...)
-
-			err = os.WriteFile(path, bb, 0o666)
-			if err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-}
-
-func applyPythonLicense() error {
-	return filepath.Walk(".", func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if strings.HasPrefix(path, "pyenv") {
-			return filepath.SkipDir
-		}
-
-		switch path {
-		case "python/client", "vendor", "python/az/aro/azext_aro/aaz":
-			return filepath.SkipDir
-		}
-
-		if !strings.HasSuffix(path, ".py") {
-			return nil
-		}
-
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-
-		if !bytes.Contains(b, pythonLicense) {
-			var bb []byte
-
-			if bytes.HasPrefix(b, []byte("#!")) {
-				i := bytes.Index(b, []byte("\n"))
-
-				bb = append(bb, b[:i]...)
-				bb = append(bb, []byte("\n\n")...)
-				bb = append(bb, pythonLicense...)
-				bb = append(bb, b[i:]...)
-			} else {
-				bb = append(bb, pythonLicense...)
-				bb = append(bb, []byte("\n\n")...)
-				bb = append(bb, b...)
-			}
 
 			err = os.WriteFile(path, bb, 0o666)
 			if err != nil {
@@ -181,43 +120,6 @@ func validateGoLicenses(ignored map[string]bool, dirs []string) []string {
 	return unlicensedFiles
 }
 
-// returns the lists of files that don't have a license but should
-func validatePythonLicenses(ignored map[string]bool, dirs []string) []string {
-	unlicensedFiles := make([]string, 0)
-
-	for _, dir := range dirs {
-		filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-
-			if strings.HasPrefix(path, "pyenv") {
-				return filepath.SkipDir
-			}
-
-			if ignored[path] {
-				return filepath.SkipDir
-			}
-
-			if !strings.HasSuffix(path, ".py") {
-				return nil
-			}
-
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-
-			if !bytes.Contains(b, pythonLicense) {
-				unlicensedFiles = append(unlicensedFiles, path)
-			}
-			return nil
-		})
-	}
-
-	return unlicensedFiles
-}
-
 func parseIgnored(commaSeparated string) map[string]bool {
 	ignored := strings.Split(commaSeparated, ",")
 
@@ -228,23 +130,16 @@ func parseIgnored(commaSeparated string) map[string]bool {
 	return result
 }
 
-func validateLicenses(ignoredGo, ignoredPython, dirs string) error {
+func validateLicenses(ignoredGo, dirs string) error {
 	ignoredMapGo := parseIgnored(ignoredGo)
-	ignoredMapPython := parseIgnored(ignoredPython)
 
 	unlicensedGo := validateGoLicenses(ignoredMapGo, strings.Split(dirs, ","))
-
-	unlicensedPython := validatePythonLicenses(ignoredMapPython, strings.Split(dirs, ","))
 
 	for _, v := range unlicensedGo {
 		fmt.Printf("%s does not have a license\n", v)
 	}
 
-	for _, v := range unlicensedPython {
-		fmt.Printf("%s does not have a license\n", v)
-	}
-
-	if len(unlicensedGo) > 0 || len(unlicensedPython) > 0 {
+	if len(unlicensedGo) > 0 {
 		return errors.New("validation failed")
 	}
 	return nil

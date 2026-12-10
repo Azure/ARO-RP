@@ -4,6 +4,7 @@ package mirror
 // Licensed under the Apache License 2.0.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -19,7 +20,7 @@ type Node struct {
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
-const supportedOpenShiftMajorVersion = 4
+var SupportedOpenShiftVersionLimit = version.NewVersion(5, 0, 0)
 
 // ValidateReleaseVersion prevents unsupported OpenShift release payloads from
 // entering ARO registries.
@@ -29,18 +30,41 @@ func ValidateReleaseVersion(releaseVersion string) error {
 		return err
 	}
 
-	components, _ := parsedVersion.Components()
-	if components[0] != supportedOpenShiftMajorVersion {
+	// Above max version
+	if !parsedVersion.Lt(SupportedOpenShiftVersionLimit) {
 		return fmt.Errorf("refusing to mirror unsupported OpenShift major version %s", releaseVersion)
 	}
 
 	return nil
 }
 
-// AddFromGraph adds all nodes whose version is of the form x.y.z (no suffix)
-// and >= min
-func AddFromGraph(min version.Version) ([]Node, error) {
-	req, err := http.NewRequest(http.MethodGet, "https://amd64.ocp.releases.ci.openshift.org/graph", nil)
+// Filter non-suffixed versions from a minimum.
+func VersionFilter(minVersion version.Version, maxVersion version.Version) func(version.Version) (bool, bool) {
+	return func(vsn version.Version) (bool, bool) {
+		_, suffix := vsn.Components()
+		// suffixes are for nightlies/rcs/etc which we don't want to mirror
+		if suffix != "" {
+			return false, true
+		}
+
+		// if incoming version < min - skip
+		if vsn.Lt(minVersion) {
+			return false, true
+		}
+
+		// Ensure below the max version
+		if !vsn.Lt(maxVersion) {
+			return false, true
+		}
+
+		return true, true
+	}
+}
+
+// AddFromGraph adds versions from the OpenShift release graph, where
+// filter(version) returns true
+func AddFromGraph(ctx context.Context, filter func(ver version.Version) (bool, bool)) ([]Node, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://amd64.ocp.releases.ci.openshift.org/graph", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -81,27 +105,29 @@ func AddFromGraph(min version.Version) ([]Node, error) {
 			return nil, err
 		}
 
-		// if incoming version < min - skip
-		if vsn.Lt(min) || vsn.Suffix != "" {
-			continue
-		}
+		include, keepProcessing := filter(vsn)
 
-		components, _ := vsn.Components()
-		if components[0] != supportedOpenShiftMajorVersion {
+		if !include && !keepProcessing {
+			break
+		} else if !include {
 			continue
 		}
 
 		node.Payload = strings.Replace(node.Payload, "registry.ci.openshift.org/ocp/release", "quay.io/openshift-release-dev/ocp-release", 1)
 
 		releases = append(releases, node)
+
+		if !keepProcessing {
+			break
+		}
 	}
 
 	return releases, nil
 }
 
 // VersionInfo fetches the Node containing the version payload
-func VersionInfo(ver version.Version) (Node, error) {
-	nodes, err := AddFromGraph(ver)
+func VersionInfo(ctx context.Context, ver version.Version) (Node, error) {
+	nodes, err := AddFromGraph(ctx, VersionFilter(ver, SupportedOpenShiftVersionLimit))
 	if err != nil {
 		return Node{}, err
 	}

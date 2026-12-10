@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,12 +38,14 @@ import (
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	v20250725 "github.com/Azure/ARO-RP/pkg/api/v20250725"
+	v20260826preview "github.com/Azure/ARO-RP/pkg/api/v20260826preview"
 	"github.com/Azure/ARO-RP/pkg/client/sdk/resourcemanager/redhatopenshift/armredhatopenshift"
 	"github.com/Azure/ARO-RP/pkg/deploy/assets"
 	"github.com/Azure/ARO-RP/pkg/deploy/generator"
 	"github.com/Azure/ARO-RP/pkg/env"
 	"github.com/Azure/ARO-RP/pkg/util/arm"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient"
+	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armcompute"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armkeyvault"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armnetwork"
 	armpolicy "github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armpolicy"
@@ -51,6 +54,8 @@ import (
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/mgmt/compute"
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/mgmt/features"
 	"github.com/Azure/ARO-RP/pkg/util/azureerrors"
+	"github.com/Azure/ARO-RP/pkg/util/azurezones"
+	"github.com/Azure/ARO-RP/pkg/util/computeskus"
 	utilgraph "github.com/Azure/ARO-RP/pkg/util/graph"
 	"github.com/Azure/ARO-RP/pkg/util/rbac"
 	"github.com/Azure/ARO-RP/pkg/util/uuid"
@@ -62,6 +67,7 @@ type ClusterConfig struct {
 	SubscriptionID        string `mapstructure:"AZURE_SUBSCRIPTION_ID"`
 	TenantID              string `mapstructure:"AZURE_TENANT_ID"`
 	Location              string `mapstructure:"LOCATION"`
+	Zones                 string `mapstructure:"ZONES"`
 	AzureEnvironment      string `mapstructure:"AZURE_ENVIRONMENT"`
 	UseWorkloadIdentity   bool   `mapstructure:"USE_WI"`
 	WorkloadIdentityRoles string `mapstructure:"PLATFORM_WORKLOAD_IDENTITY_ROLE_SETS"`
@@ -69,7 +75,7 @@ type ClusterConfig struct {
 	RpMode                string `mapstructure:"RP_MODE"`
 	VnetResourceGroup     string `mapstructure:"CLUSTER_RESOURCEGROUP"`
 	RPResourceGroup       string `mapstructure:"RESOURCEGROUP"`
-	OSClusterVersion      string `mapstructure:"OS_CLUSTER_VERSION"`
+	OCPVersion            string `mapstructure:"OCP_VERSION"`
 	FPServicePrincipalID  string `mapstructure:"AZURE_FP_SERVICE_PRINCIPAL_ID"`
 	IsPrivate             bool   `mapstructure:"PRIVATE_CLUSTER"`
 	NoInternet            bool   `mapstructure:"NO_INTERNET"`
@@ -96,6 +102,7 @@ type Cluster struct {
 	deployments              features.DeploymentsClient
 	groups                   features.ResourceGroupsClient
 	openshiftclusters        InternalClient
+	openshiftversions        InternalVersionsClient
 	securitygroups           armnetwork.SecurityGroupsClient
 	subnets                  armnetwork.SubnetsClient
 	routetables              armnetwork.RouteTablesClient
@@ -108,6 +115,7 @@ type Cluster struct {
 	diskEncryptionSetsClient compute.DiskEncryptionSetsClient
 	policyAssignmentsClient  armpolicy.AssignmentsClient
 	policyDefinitionsClient  armpolicy.DefinitionsClient
+	skusClient               armcompute.ResourceSKUsClient
 }
 
 const (
@@ -178,8 +186,8 @@ func NewClusterConfigFromEnv() (*ClusterConfig, error) {
 		return nil, fmt.Errorf("resource Group must be set")
 	}
 
-	if conf.OSClusterVersion == "" {
-		conf.OSClusterVersion = version.DefaultInstallStream.Version.String()
+	if conf.OCPVersion == "" {
+		conf.OCPVersion = version.DefaultInstallStream.Version.String()
 	}
 
 	if conf.AzureEnvironment == "" {
@@ -256,6 +264,11 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		return nil, err
 	}
 
+	skusClient, err := armcompute.NewResourceSKUsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
+	if err != nil {
+		return nil, err
+	}
+
 	subnetsClient, err := armnetwork.NewSubnetsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
 	if err != nil {
 		return nil, err
@@ -291,9 +304,19 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		return nil, err
 	}
 
-	clusterClient := &internalClient[armredhatopenshift.OpenShiftCluster, v20250725.OpenShiftCluster]{
+	clusterClient := &internalClient[armredhatopenshift.OpenShiftCluster, v20260826preview.OpenShiftCluster]{
 		externalClient: externalClient,
-		converter:      api.APIs[v20250725.APIVersion].OpenShiftClusterConverter,
+		converter:      api.APIs[v20260826preview.APIVersion].OpenShiftClusterConverter,
+	}
+
+	externalVersionsClient, err := utilarmredhatopenshift.NewOpenShiftVersionsClient(conf.SubscriptionID, spTokenCredential, clientOptions)
+	if err != nil {
+		return nil, err
+	}
+
+	versionClient := &internalVersionsClient[armredhatopenshift.OpenShiftVersion, v20250725.OpenShiftVersion]{
+		externalVersionsClient: externalVersionsClient,
+		converter:              api.APIs[v20250725.APIVersion].OpenShiftVersionConverter,
 	}
 
 	c := &Cluster{
@@ -306,6 +329,7 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		deployments:              features.NewDeploymentsClient(&azEnvironment, conf.SubscriptionID, authorizer),
 		groups:                   features.NewResourceGroupsClient(&azEnvironment, conf.SubscriptionID, authorizer),
 		openshiftclusters:        clusterClient,
+		openshiftversions:        versionClient,
 		securitygroups:           securityGroupsClient,
 		subnets:                  subnetsClient,
 		routetables:              routeTablesClient,
@@ -317,6 +341,7 @@ func New(log *logrus.Entry, conf *ClusterConfig) (*Cluster, error) {
 		diskEncryptionSetsClient: diskEncryptionSetsClient,
 		policyDefinitionsClient:  policyDefinitionsClient,
 		policyAssignmentsClient:  policyAssignmentsClient,
+		skusClient:               skusClient,
 	}
 
 	if c.Config.IsCI && c.Config.IsLocalDevelopmentMode() {
@@ -388,12 +413,12 @@ func (c *Cluster) GetPlatformWIRoles() ([]api.PlatformWorkloadIdentityRole, erro
 	}
 
 	for _, rs := range wiRoleSets {
-		if strings.HasPrefix(c.Config.OSClusterVersion, rs.OpenShiftVersion) {
+		if strings.HasPrefix(c.Config.OCPVersion, rs.OpenShiftVersion) {
 			return rs.PlatformWorkloadIdentityRoles, nil
 		}
 	}
 
-	return nil, fmt.Errorf("workload identity role sets for version %s not found", c.Config.OSClusterVersion)
+	return nil, fmt.Errorf("workload identity role sets for version %s not found", c.Config.OCPVersion)
 }
 
 func (c *Cluster) SetupWorkloadIdentity(ctx context.Context, vnetResourceGroup string, diskEncryptionSetID string, routeTableID string) error {
@@ -838,12 +863,48 @@ func (c *Cluster) Create(ctx context.Context) error {
 		}
 	}
 
-	fipsMode := c.Config.IsCI || !c.Config.IsLocalDevelopmentMode()
+	var zones []string
+
+	if c.Config.Zones == "" {
+		c.log.Warn("No zones configured, using available SKU zones")
+
+		skus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, c.skusClient, c.Config.Location, c.Config.MasterVMSizes)
+		if err != nil {
+			return fmt.Errorf("error fetching SKUs: %w", err)
+		}
+
+		// don't use extended zones by default
+		azManager := azurezones.NewManager(false)
+
+		zones = []string{}
+
+		// just collapse all the sizes down, we just care if the region has
+		// availability zones or not
+		for _, vmSize := range c.Config.MasterVMSizes {
+			sku, ok := skus[vmSize]
+			if ok {
+				zones = append(zones, computeskus.Zones(sku)...)
+			}
+		}
+		slices.Sort(zones)
+
+		zones = azManager.FilterZones(slices.Compact(zones))
+	} else {
+		switch c.Config.Zones {
+		case "nonzonal":
+			zones = []string{}
+		default:
+			// split the zones by spaces, like the az cli
+			zones = strings.Split(c.Config.Zones, " ")
+		}
+	}
 
 	// Don't install with FIPS in a local dev, non-CI environment
+	fipsMode := c.Config.IsCI || !c.Config.IsLocalDevelopmentMode()
 
 	c.log.Info("creating cluster")
-	err = c.createCluster(ctx, c.Config.VnetResourceGroup, c.Config.ClusterName, appDetails.applicationId, appDetails.applicationSecret, diskEncryptionSetID, visibility, c.Config.OSClusterVersion, fipsMode)
+	c.log.Infof("zones: %s", zones)
+	err = c.createCluster(ctx, c.Config.VnetResourceGroup, c.Config.ClusterName, appDetails.applicationId, appDetails.applicationSecret, diskEncryptionSetID, visibility, c.Config.OCPVersion, fipsMode, zones)
 	if err != nil {
 		return err
 	}
@@ -932,7 +993,7 @@ func (c *Cluster) generateSubnets() (vnetPrefix string, masterSubnet string, wor
 		if !c.Config.IsCI {
 			x, y = 0, 2*rand.Intn(128)
 		} else {
-			x, y = rand.Intn((124))+3, 2*rand.Intn(128)
+			x, y = rand.Intn(124)+3, 2*rand.Intn(128)
 		}
 		c.log.Infof("Generate Subnet try: %d\n", i)
 		vnetPrefix = fmt.Sprintf("10.%d.%d.0/23", x, y)
@@ -1084,7 +1145,13 @@ func (c *Cluster) deleteWI(ctx context.Context, resourceGroup string) error {
 // createCluster created new clusters, based on where it is running.
 // development - using preview api
 // production - using stable GA api
-func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterName, clientID, clientSecret, diskEncryptionSetID string, visibility api.Visibility, osClusterVersion string, fipsEnabled bool) error {
+func (c *Cluster) createCluster(
+	ctx context.Context, vnetResourceGroup, clusterName, clientID, clientSecret, diskEncryptionSetID string,
+	visibility api.Visibility,
+	osClusterVersion string,
+	fipsEnabled bool,
+	zones []string,
+) error {
 	fipsMode := api.FipsValidatedModulesDisabled
 	if fipsEnabled {
 		fipsMode = api.FipsValidatedModulesEnabled
@@ -1093,6 +1160,7 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 	// using internal representation for "singe source" of options
 	oc := api.OpenShiftCluster{
 		Properties: api.OpenShiftClusterProperties{
+			Zones: zones,
 			ClusterProfile: api.ClusterProfile{
 				Domain:               strings.ToLower(clusterName),
 				ResourceGroupID:      fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", c.Config.SubscriptionID, "aro-"+clusterName),
@@ -1160,15 +1228,71 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 			return err
 		}
 
-		err = c.ensureDefaultVersionInCosmosdb(ctx)
+		ver, err := version.ParseVersion(c.Config.OCPVersion)
 		if err != nil {
-			return err
+			return fmt.Errorf("while parsing OpenShift version: %w", err)
 		}
 
+		versionExists, err := isVersionInCosmosDB(ctx, c.Config.OCPVersion)
+		if err != nil {
+			return fmt.Errorf("while checking if version is in CosmosDB: %w", err)
+		}
+
+		if !versionExists {
+			var stream version.Stream
+
+			if c.Config.OCPVersion == version.DefaultInstallStream.Version.String() {
+				stream = version.DefaultInstallStream
+			} else {
+				c.log.Infof("fetching OpenShift version from release graph: %s", c.Config.OCPVersion)
+				stream, err = getStreamFromOpenShiftReleases(ctx, c.Config.OCPVersion)
+				if err != nil {
+					return fmt.Errorf("while fetching OpenShift version from release graph: %w", err)
+				}
+			}
+
+			err = c.putStreamInCosmosDB(ctx, stream)
+			if err != nil {
+				return fmt.Errorf("while putting Stream into CosmosDB: %w", err)
+			}
+		}
+
+		// We only need to ensure the default roleset if this version
+		// doesn't already exist
 		if c.Config.UseWorkloadIdentity {
-			err = c.ensureDefaultRoleSetInCosmosdb(ctx)
+			err = c.ensureDefaultRoleSetInCosmosdb(ctx, ver)
 			if err != nil {
 				return err
+			}
+		}
+
+		if !versionExists {
+			// Poll the external API for the OpenShiftVersion to be picked up by
+			// the changefeeds. Since this only happens in local development
+			// mode there is only one RP instance, so we don't have to worry
+			// about this pass checking and then the install being serviced by
+			// another frontend/backend.
+			err = wait.PollUntilContextTimeout(
+				ctx,
+				time.Second,
+				time.Minute,
+				false,
+				func(ctx context.Context) (done bool, err error) {
+					r, innerErr := c.openshiftversions.List(ctx, c.Config.Location)
+					if innerErr != nil {
+						return false, innerErr
+					}
+
+					for _, ver := range r {
+						if ver.Name == c.Config.OCPVersion {
+							c.log.Infof("found applied version %s", c.Config.OCPVersion)
+							return true, nil
+						}
+					}
+					return false, nil
+				})
+			if err != nil {
+				return fmt.Errorf("while waiting for the version to be updated in the API: %w", err)
 			}
 		}
 	}
@@ -1266,6 +1390,21 @@ func (c *Cluster) registerSubscription() error {
 	return resp.Body.Close()
 }
 
+// isVersionInCosmosDB will check if the given version string has a registered
+// and enabled version in CosmosDB.
+func isVersionInCosmosDB(ctx context.Context, version string) (bool, error) {
+	versions, err := getVersionsInCosmosDB(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, ver := range versions {
+		if ver.Properties.Version == version && ver.Properties.Enabled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // getVersionsInCosmosDB connects to the local RP endpoint and queries the
 // available OpenShiftVersions
 func getVersionsInCosmosDB(ctx context.Context) ([]*api.OpenShiftVersion, error) {
@@ -1318,33 +1457,16 @@ func getPlatformWIRoleSetsInCosmosDB(ctx context.Context) ([]*api.PlatformWorklo
 	return parsedResponse.Value, err
 }
 
-// ensureDefaultVersionInCosmosdb puts a default openshiftversion into the
-// cosmos DB IF it doesn't already contain an entry for the default version. It
-// is hardcoded to use the local-RP endpoint
-//
-// It returns without an error when a default version is already present or a
-// default version was successfully put into the db.
-func (c *Cluster) ensureDefaultVersionInCosmosdb(ctx context.Context) error {
-	versionsInDB, err := getVersionsInCosmosDB(ctx)
-	if err != nil {
-		return fmt.Errorf("couldn't query versions in cosmosdb: %w", err)
-	}
-
-	for _, versionFromDB := range versionsInDB {
-		if versionFromDB.Properties.Version == version.DefaultInstallStream.Version.String() {
-			c.log.Debugf("Version %s already in DB. Not overwriting existing one.", version.DefaultInstallStream.Version.String())
-			return nil
-		}
-	}
-
-	defaultVersion := version.DefaultInstallStream
+// ensureStreamInCosmosDB puts a version.Stream into a CosmosDB
+// OpenShiftVersion.
+func (c *Cluster) putStreamInCosmosDB(ctx context.Context, ver version.Stream) error {
 	b, err := json.Marshal(&api.OpenShiftVersion{
 		Properties: api.OpenShiftVersionProperties{
-			Version:           defaultVersion.Version.String(),
-			OpenShiftPullspec: defaultVersion.PullSpec,
+			Version:           ver.Version.String(),
+			OpenShiftPullspec: ver.PullSpec,
 			// HACK: we hardcode this to the latest installer image in arointsvc
 			// if it is not overridden with ARO_HIVE_DEFAULT_INSTALLER_PULLSPEC or LiveConfig
-			InstallerPullspec: fmt.Sprintf("arointsvc.azurecr.io/aro-installer:release-%s", version.DefaultInstallStream.Version.MinorVersion()),
+			InstallerPullspec: fmt.Sprintf("arointsvc.azurecr.io/aro-installer:release-%s", ver.Version.MinorVersion()),
 			Enabled:           true,
 		},
 	})
@@ -1352,7 +1474,7 @@ func (c *Cluster) ensureDefaultVersionInCosmosdb(ctx context.Context) error {
 		return err
 	}
 
-	req, err := http.NewRequest(http.MethodPut, localDefaultURL+"/admin/versions", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, localDefaultURL+"/admin/versions", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -1363,8 +1485,9 @@ func (c *Cluster) ensureDefaultVersionInCosmosdb(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer resp.Body.Close()
 
-	return resp.Body.Close()
+	return nil
 }
 
 // ensureDefaultRoleSetInCosmosdb puts a default PlatformWorkloadIdentityRoleSet
@@ -1372,28 +1495,26 @@ func (c *Cluster) ensureDefaultVersionInCosmosdb(ctx context.Context) error {
 // contain an entry for the default OpenShift version. It mirrors the behaviour
 // of ensureDefaultVersionInCosmosdb but targets the platformworkloadidentityrolesets
 // admin endpoint.
-func (c *Cluster) ensureDefaultRoleSetInCosmosdb(ctx context.Context) error {
-	defaultVersion := version.DefaultInstallStream
-
+func (c *Cluster) ensureDefaultRoleSetInCosmosdb(ctx context.Context, ver version.Version) error {
 	existingRoleSets, err := getPlatformWIRoleSetsInCosmosDB(ctx)
 	if err != nil {
 		c.log.Warnf("ensureDefaultRoleSetInCosmosdb: getPlatformWIRoleSetsInCosmosDB returned error: %v; will attempt to PUT default", err)
 	} else {
 		c.log.Infof("ensureDefaultRoleSetInCosmosdb: got %d existing platform WI role sets from local RP", len(existingRoleSets))
 		for i, rs := range existingRoleSets {
-			var ver string
+			var _ver string
 			if rs != nil {
-				ver = rs.Properties.OpenShiftVersion
+				_ver = rs.Properties.OpenShiftVersion
 			}
-			c.log.Debugf("ensureDefaultRoleSetInCosmosdb: existingRoleSets[%d].OpenShiftVersion=%s", i, ver)
-			if ver == defaultVersion.Version.MinorVersion() {
-				c.log.Infof("ensureDefaultRoleSetInCosmosdb: PlatformWorkloadIdentityRoleSet for version %s already in DB; skipping PUT", defaultVersion.Version.MinorVersion())
+			c.log.Debugf("ensureDefaultRoleSetInCosmosdb: existingRoleSets[%d].OpenShiftVersion=%s", i, _ver)
+			if _ver == ver.MinorVersion() {
+				c.log.Infof("ensureDefaultRoleSetInCosmosdb: PlatformWorkloadIdentityRoleSet for version %s already in DB; skipping PUT", ver.MinorVersion())
 				return nil
 			}
 		}
 	}
 
-	c.log.Infof("building default payload for OpenShift version %s", defaultVersion.Version.MinorVersion())
+	c.log.Infof("building default payload for OpenShift version %s", ver.MinorVersion())
 
 	var roleSets []api.PlatformWorkloadIdentityRoleSetProperties
 	if err := json.Unmarshal([]byte(c.Config.WorkloadIdentityRoles), &roleSets); err != nil {
@@ -1402,13 +1523,13 @@ func (c *Cluster) ensureDefaultRoleSetInCosmosdb(ctx context.Context) error {
 
 	var defaultRoleSetProperties *api.PlatformWorkloadIdentityRoleSetProperties
 	for i := range roleSets {
-		if roleSets[i].OpenShiftVersion == defaultVersion.Version.MinorVersion() {
+		if roleSets[i].OpenShiftVersion == ver.MinorVersion() {
 			defaultRoleSetProperties = &roleSets[i]
 			break
 		}
 	}
 	if defaultRoleSetProperties == nil {
-		return fmt.Errorf("no platform workload identity role set for version %s found", defaultVersion.Version.MinorVersion())
+		return fmt.Errorf("no platform workload identity role set for version %s found", ver.MinorVersion())
 	}
 
 	defaultRoleSet := api.PlatformWorkloadIdentityRoleSet{
@@ -1420,7 +1541,7 @@ func (c *Cluster) ensureDefaultRoleSetInCosmosdb(ctx context.Context) error {
 		return err
 	}
 
-	req, err := http.NewRequest(http.MethodPut, localDefaultURL+"/admin/platformworkloadidentityrolesets", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, localDefaultURL+"/admin/platformworkloadidentityrolesets", bytes.NewReader(b))
 	if err != nil {
 		return err
 	}

@@ -23,16 +23,6 @@ func (openShiftVersionConverter) ToExternal(v *api.OpenShiftVersion) any {
 			Enabled:           v.Properties.Enabled,
 			Default:           v.Properties.Default,
 		},
-		Name: v.Name,
-		Type: v.Type,
-	}
-
-	if out.Name == "" {
-		out.Name = v.Properties.Version
-	}
-
-	if out.Type == "" {
-		out.Type = api.OpenShiftVersionsType
 	}
 
 	return out

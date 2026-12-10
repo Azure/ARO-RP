@@ -39,25 +39,28 @@ func _FeatureNoOp() {
 var _FeatureValues = []Feature{FeatureDisableDenyAssignments, FeatureDisableSignedCertificates, FeatureEnableDevelopmentAuthorizer, FeatureRequireD2sWorkers, FeatureDisableReadinessDelay, FeatureRequireOIDCStorageWebEndpoint, FeatureUseMockMsiRp, FeatureEnableMISE, FeatureEnforceMISE, FeatureEnableClusterExpandedAvailabilityZones}
 
 var _FeatureNameToValueMap = map[string]Feature{
-	_FeatureName[0:29]:         FeatureDisableDenyAssignments,
+	_FeatureName[0:29]:    FeatureDisableDenyAssignments,
+	_FeatureName[29:61]:   FeatureDisableSignedCertificates,
+	_FeatureName[61:95]:   FeatureEnableDevelopmentAuthorizer,
+	_FeatureName[95:119]:  FeatureRequireD2sWorkers,
+	_FeatureName[119:147]: FeatureDisableReadinessDelay,
+	_FeatureName[147:183]: FeatureRequireOIDCStorageWebEndpoint,
+	_FeatureName[183:202]: FeatureUseMockMsiRp,
+	_FeatureName[202:219]: FeatureEnableMISE,
+	_FeatureName[219:237]: FeatureEnforceMISE,
+	_FeatureName[237:282]: FeatureEnableClusterExpandedAvailabilityZones,
+}
+
+var _FeatureLowerNameToValueMap = map[string]Feature{
 	_FeatureLowerName[0:29]:    FeatureDisableDenyAssignments,
-	_FeatureName[29:61]:        FeatureDisableSignedCertificates,
 	_FeatureLowerName[29:61]:   FeatureDisableSignedCertificates,
-	_FeatureName[61:95]:        FeatureEnableDevelopmentAuthorizer,
 	_FeatureLowerName[61:95]:   FeatureEnableDevelopmentAuthorizer,
-	_FeatureName[95:119]:       FeatureRequireD2sWorkers,
 	_FeatureLowerName[95:119]:  FeatureRequireD2sWorkers,
-	_FeatureName[119:147]:      FeatureDisableReadinessDelay,
 	_FeatureLowerName[119:147]: FeatureDisableReadinessDelay,
-	_FeatureName[147:183]:      FeatureRequireOIDCStorageWebEndpoint,
 	_FeatureLowerName[147:183]: FeatureRequireOIDCStorageWebEndpoint,
-	_FeatureName[183:202]:      FeatureUseMockMsiRp,
 	_FeatureLowerName[183:202]: FeatureUseMockMsiRp,
-	_FeatureName[202:219]:      FeatureEnableMISE,
 	_FeatureLowerName[202:219]: FeatureEnableMISE,
-	_FeatureName[219:237]:      FeatureEnforceMISE,
 	_FeatureLowerName[219:237]: FeatureEnforceMISE,
-	_FeatureName[237:282]:      FeatureEnableClusterExpandedAvailabilityZones,
 	_FeatureLowerName[237:282]: FeatureEnableClusterExpandedAvailabilityZones,
 }
 
@@ -81,7 +84,7 @@ func FeatureString(s string) (Feature, error) {
 		return val, nil
 	}
 
-	if val, ok := _FeatureNameToValueMap[strings.ToLower(s)]; ok {
+	if val, ok := _FeatureLowerNameToValueMap[strings.ToLower(s)]; ok {
 		return val, nil
 	}
 	return 0, fmt.Errorf("%s does not belong to Feature values", s)

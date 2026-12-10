@@ -13,7 +13,7 @@ import (
 	"github.com/Azure/go-autorest/autorest"
 
 	"github.com/Azure/ARO-RP/pkg/api"
-	v20250725 "github.com/Azure/ARO-RP/pkg/api/v20250725"
+	v20260826preview "github.com/Azure/ARO-RP/pkg/api/v20260826preview"
 	"github.com/Azure/ARO-RP/pkg/client/sdk/resourcemanager/redhatopenshift/armredhatopenshift"
 	"github.com/Azure/ARO-RP/pkg/env"
 	utilarmredhatopenshift "github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armredhatopenshift"
@@ -23,6 +23,7 @@ type InternalClient interface {
 	Get(ctx context.Context, resourceGroupName string, resourceName string) (*api.OpenShiftCluster, error)
 	CreateOrUpdateAndWait(ctx context.Context, resourceGroupName string, resourceName string, parameters *api.OpenShiftCluster) error
 	DeleteAndWait(ctx context.Context, resourceGroupName string, resourceName string) error
+	ListAdminCredentials(ctx context.Context, resourceGroupName string, resourceName string) (string, error)
 }
 
 type clientCluster interface {
@@ -30,13 +31,14 @@ type clientCluster interface {
 }
 
 type apiCluster interface {
-	v20250725.OpenShiftCluster
+	v20260826preview.OpenShiftCluster
 }
 
 type externalClient[ClientCluster clientCluster] interface {
 	Get(ctx context.Context, resourceGroupName string, resourceName string, options *armredhatopenshift.OpenShiftClustersClientGetOptions) (armredhatopenshift.OpenShiftClustersClientGetResponse, error)
 	CreateOrUpdateAndWait(ctx context.Context, resourceGroupName string, resourceName string, parameters ClientCluster) error
 	DeleteAndWait(ctx context.Context, resourceGroupName string, resourceName string) error
+	ListAdminCredentials(ctx context.Context, resourceGroupName string, resourceName string, options *armredhatopenshift.OpenShiftClustersClientListAdminCredentialsOptions) (armredhatopenshift.OpenShiftClustersClientListAdminCredentialsResponse, error)
 }
 
 type internalClient[ClientCluster clientCluster, ApiCluster apiCluster] struct {
@@ -45,7 +47,7 @@ type internalClient[ClientCluster clientCluster, ApiCluster apiCluster] struct {
 }
 
 func NewInternalClient(log *logrus.Entry, environment env.Core, authorizer autorest.Authorizer) (InternalClient, error) {
-	log.Infof("Using ARO API version [%s]", v20250725.APIVersion)
+	log.Infof("Using ARO API version [%s]", v20260826preview.APIVersion)
 	options := environment.Environment().EnvironmentCredentialOptions()
 	spTokenCredential, err := azidentity.NewEnvironmentCredential(options)
 	if err != nil {
@@ -57,9 +59,9 @@ func NewInternalClient(log *logrus.Entry, environment env.Core, authorizer autor
 		return nil, err
 	}
 
-	return &internalClient[armredhatopenshift.OpenShiftCluster, v20250725.OpenShiftCluster]{
+	return &internalClient[armredhatopenshift.OpenShiftCluster, v20260826preview.OpenShiftCluster]{
 		externalClient: externalClient,
-		converter:      api.APIs[v20250725.APIVersion].OpenShiftClusterConverter,
+		converter:      api.APIs[v20260826preview.APIVersion].OpenShiftClusterConverter,
 	}, nil
 }
 
@@ -84,6 +86,15 @@ func (c *internalClient[ClientCluster, ApiCluster]) CreateOrUpdateAndWait(ctx co
 
 func (c *internalClient[ClientCluster, ApiCluster]) DeleteAndWait(ctx context.Context, resourceGroupName string, resourceName string) error {
 	return c.externalClient.DeleteAndWait(ctx, resourceGroupName, resourceName)
+}
+
+func (c *internalClient[ClientCluster, ApiCluster]) ListAdminCredentials(ctx context.Context, resourceGroupName string, resourceName string) (string, error) {
+	creds, err := c.externalClient.ListAdminCredentials(ctx, resourceGroupName, resourceName, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return *creds.Kubeconfig, nil
 }
 
 // We use JSON marshaling/unmarshaling to convert between our "external/versioned" cluster struct in pkg/api,
