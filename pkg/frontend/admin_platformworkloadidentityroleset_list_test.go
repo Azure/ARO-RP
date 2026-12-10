@@ -4,8 +4,8 @@ package frontend
 // Licensed under the Apache License 2.0.
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"testing"
@@ -19,15 +19,14 @@ import (
 )
 
 func TestPlatformWorkloadIdentityRoleSetList(t *testing.T) {
-	ctx := context.Background()
-
 	type test struct {
-		name           string
-		fixture        func(f *testdatabase.Fixture)
-		cosmosdb       func(c *cosmosdb.FakePlatformWorkloadIdentityRoleSetDocumentClient)
-		wantStatusCode int
-		wantResponse   *admin.PlatformWorkloadIdentityRoleSetList
-		wantError      string
+		name             string
+		fixture          func(f *testdatabase.Fixture)
+		cosmosdb         func(c *cosmosdb.FakePlatformWorkloadIdentityRoleSetDocumentClient)
+		wantStatusCode   int
+		wantResponse     *admin.PlatformWorkloadIdentityRoleSetList
+		wantError        string
+		requiresCosmosDB bool
 	}
 
 	for _, tt := range []*test{
@@ -242,39 +241,50 @@ func TestPlatformWorkloadIdentityRoleSetList(t *testing.T) {
 			wantResponse: &admin.PlatformWorkloadIdentityRoleSetList{
 				PlatformWorkloadIdentityRoleSets: []*admin.PlatformWorkloadIdentityRoleSet{},
 			},
-			wantError: api.NewCloudError(http.StatusInternalServerError, api.CloudErrorCodeInternalServerError, "", "Internal server error.").Error(),
+			wantError:        api.NewCloudError(http.StatusInternalServerError, api.CloudErrorCodeInternalServerError, "", "Internal server error.").Error(),
+			requiresCosmosDB: true,
 		},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ti := newTestInfra(t).WithPlatformWorkloadIdentityRoleSets()
-			defer ti.done()
+		for _, useChangefeed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s: useChangefeeds=%v", tt.name, useChangefeed), func(t *testing.T) {
+				if tt.requiresCosmosDB && useChangefeed {
+					t.Skip("test requires cosmosdb, skipping")
+				}
 
-			if tt.cosmosdb != nil {
-				tt.cosmosdb(ti.platformWorkloadIdentityRoleSetsClient)
-			}
+				ti := newTestInfra(t).WithPlatformWorkloadIdentityRoleSets()
+				defer ti.done()
 
-			err := ti.buildFixtures(tt.fixture)
-			if err != nil {
-				t.Fatal(err)
-			}
+				if tt.cosmosdb != nil {
+					tt.cosmosdb(ti.platformWorkloadIdentityRoleSetsClient)
+				}
 
-			f, err := NewFrontend(ctx, ti.auditLog, ti.log, ti.otelAudit, ti.env, ti.dbGroup, api.APIs, &noop.Noop{}, &noop.Noop{}, nil, nil, nil, nil, nil, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+				err := ti.buildFixtures(tt.fixture)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			go f.Run(ctx, nil, nil)
+				f, err := NewFrontend(t.Context(), ti.auditLog, ti.log, ti.otelAudit, ti.env, ti.dbGroup, api.APIs, &noop.Noop{}, &noop.Noop{}, nil, nil, nil, nil, nil, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			resp, b, err := ti.request(http.MethodGet, "https://server/admin/platformworkloadidentityrolesets",
-				nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+				ti.Run(f)
 
-			err = validateResponse(resp, b, tt.wantStatusCode, tt.wantError, tt.wantResponse)
-			if err != nil {
-				t.Error(err)
-			}
-		})
+				url := "https://server/admin/platformworkloadidentityrolesets"
+				if useChangefeed {
+					url = url + "?changefeed=true"
+				}
+
+				resp, b, err := ti.request(http.MethodGet, url, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				err = validateResponse(resp, b, tt.wantStatusCode, tt.wantError, tt.wantResponse)
+				if err != nil {
+					t.Error(err)
+				}
+			})
+		}
 	}
 }
