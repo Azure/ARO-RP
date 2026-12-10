@@ -1238,6 +1238,36 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 			if err != nil {
 				return fmt.Errorf("while waiting for the version to be updated in the API: %w", err)
 			}
+
+			if c.Config.UseWorkloadIdentity {
+				// Then poll the admin API for the platformWorkloadIdentityRoleSets
+				// to be updated.
+				err = wait.PollUntilContextTimeout(
+					ctx,
+					time.Second,
+					time.Minute,
+					false,
+					func(ctx context.Context) (done bool, err error) {
+						existingRoleSets, err := getPlatformWIRoleSetsFromRP(ctx, true)
+						if err != nil {
+							return false, err
+						} else {
+							for _, rs := range existingRoleSets {
+								var _ver string
+								if rs != nil {
+									_ver = rs.Properties.OpenShiftVersion
+								}
+								if _ver == ver.MinorVersion() {
+									return true, nil
+								}
+							}
+						}
+						return false, nil
+					})
+				if err != nil {
+					return fmt.Errorf("while waiting for the platformWorkloadIdentityRoleSets to be updated in the API: %w", err)
+				}
+			}
 		}
 	}
 
@@ -1375,14 +1405,21 @@ func getVersionsInCosmosDB(ctx context.Context) ([]*api.OpenShiftVersion, error)
 	return parsedResponse.Value, err
 }
 
-// getPlatformWIRoleSetsInCosmosDB queries the local RP admin endpoint for
-// PlatformWorkloadIdentityRoleSet documents and returns them.
-func getPlatformWIRoleSetsInCosmosDB(ctx context.Context) ([]*api.PlatformWorkloadIdentityRoleSet, error) {
+// getPlatformWIRoleSetsFromRP queries the local RP admin endpoint for
+// PlatformWorkloadIdentityRoleSet documents and returns them. If
+// changefeed=true, this returns the version from the changefeed cache, rather
+// than reading CosmosDB directly.
+func getPlatformWIRoleSetsFromRP(ctx context.Context, changefeed bool) ([]*api.PlatformWorkloadIdentityRoleSet, error) {
 	type getRoleSetResponse struct {
 		Value []*api.PlatformWorkloadIdentityRoleSet `json:"value"`
 	}
 
-	getRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, localDefaultURL+"/admin/platformworkloadidentityrolesets", &bytes.Buffer{})
+	url := localDefaultURL + "/admin/platformworkloadidentityrolesets"
+	if changefeed {
+		url = url + "?changefeed=true"
+	}
+
+	getRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, url, &bytes.Buffer{})
 	if err != nil {
 		return nil, fmt.Errorf("error creating get platform WI rolesets request: %w", err)
 	}
@@ -1440,7 +1477,7 @@ func (c *Cluster) putStreamInCosmosDB(ctx context.Context, ver version.Stream) e
 // of ensureDefaultVersionInCosmosdb but targets the platformworkloadidentityrolesets
 // admin endpoint.
 func (c *Cluster) ensureDefaultRoleSetInCosmosdb(ctx context.Context, ver version.Version) error {
-	existingRoleSets, err := getPlatformWIRoleSetsInCosmosDB(ctx)
+	existingRoleSets, err := getPlatformWIRoleSetsFromRP(ctx, false)
 	if err != nil {
 		c.log.Warnf("ensureDefaultRoleSetInCosmosdb: getPlatformWIRoleSetsInCosmosDB returned error: %v; will attempt to PUT default", err)
 	} else {
