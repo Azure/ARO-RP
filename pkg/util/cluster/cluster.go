@@ -1208,6 +1208,34 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 			if err != nil {
 				return err
 			}
+
+			// Then poll the admin API for the platformWorkloadIdentityRoleSets
+			// to be updated.
+			err = wait.PollUntilContextTimeout(
+				ctx,
+				time.Second,
+				time.Minute,
+				false,
+				func(ctx context.Context) (done bool, err error) {
+					existingRoleSets, err := getPlatformWIRoleSetsFromRP(ctx, true)
+					if err != nil {
+						return false, err
+					} else {
+						for _, rs := range existingRoleSets {
+							var _ver string
+							if rs != nil {
+								_ver = rs.Properties.OpenShiftVersion
+							}
+							if _ver == ver.MinorVersion() {
+								return true, nil
+							}
+						}
+					}
+					return false, nil
+				})
+			if err != nil {
+				return fmt.Errorf("while waiting for the platformWorkloadIdentityRoleSets to be updated in the API: %w", err)
+			}
 		}
 
 		if !versionExists {
@@ -1237,36 +1265,6 @@ func (c *Cluster) createCluster(ctx context.Context, vnetResourceGroup, clusterN
 				})
 			if err != nil {
 				return fmt.Errorf("while waiting for the version to be updated in the API: %w", err)
-			}
-
-			if c.Config.UseWorkloadIdentity {
-				// Then poll the admin API for the platformWorkloadIdentityRoleSets
-				// to be updated.
-				err = wait.PollUntilContextTimeout(
-					ctx,
-					time.Second,
-					time.Minute,
-					false,
-					func(ctx context.Context) (done bool, err error) {
-						existingRoleSets, err := getPlatformWIRoleSetsFromRP(ctx, true)
-						if err != nil {
-							return false, err
-						} else {
-							for _, rs := range existingRoleSets {
-								var _ver string
-								if rs != nil {
-									_ver = rs.Properties.OpenShiftVersion
-								}
-								if _ver == ver.MinorVersion() {
-									return true, nil
-								}
-							}
-						}
-						return false, nil
-					})
-				if err != nil {
-					return fmt.Errorf("while waiting for the platformWorkloadIdentityRoleSets to be updated in the API: %w", err)
-				}
 			}
 		}
 	}

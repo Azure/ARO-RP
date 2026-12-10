@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"sort"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	"github.com/Azure/ARO-RP/pkg/api/admin"
@@ -269,6 +272,14 @@ func TestPlatformWorkloadIdentityRoleSetList(t *testing.T) {
 				}
 
 				ti.Run(f)
+
+				// Make sure the changefeed has populated before it runs
+				if useChangefeed {
+					require.Eventually(t, func() bool {
+						_, okPlatformWorkloadIdentityRoleSets := f.lastPlatformWorkloadIdentityRoleSetsChangefeed.Load().(time.Time)
+						return okPlatformWorkloadIdentityRoleSets
+					}, time.Second*10, time.Millisecond*100)
+				}
 
 				url := "https://server/admin/platformworkloadidentityrolesets"
 				if useChangefeed {
