@@ -7,12 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/sirupsen/logrus"
 
 	sdkcompute "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v7"
 
 	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armcompute"
+	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/common"
 )
 
 const (
@@ -22,6 +27,63 @@ const (
 )
 
 var ErrListVMResourceSKUs = errors.New("failure listing resource SKUs")
+
+// retryDelayFn is the backoff calculator used between attempts. It is a
+// variable so tests can shrink the delays.
+var retryDelayFn = calculateRetryDelay
+
+// calculateRetryDelay returns the delay before retry attempt try (try >=
+// 1), using the same formula as the SDK retry policy with the ARM
+// client's configured base delay:
+// ((2^try) - 1) * common.RetryOptions.RetryDelay * jitter [0.8, 1.3),
+// capped at common.RetryOptions.MaxRetryDelay.
+func calculateRetryDelay(try int32) time.Duration {
+	delay := time.Duration(int64(1<<try)-1) * common.RetryOptions.RetryDelay
+	delay = time.Duration(float64(delay) * (rand.Float64()/2 + 0.8))
+	return min(delay, common.RetryOptions.MaxRetryDelay)
+}
+
+func sleepRetryDelay(ctx context.Context, try int32) error {
+	timer := time.NewTimer(retryDelayFn(try))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// retryInterruptedRead retries fn on decode-stage failures, with the
+// same budget and backoff as the SDK retry policy. fn must restart the
+// read from the beginning; anything a failed attempt collected is
+// discarded.
+func retryInterruptedRead[T any](ctx context.Context, log *logrus.Entry, fn func() (T, error)) (T, error) {
+	var zero T
+	for try := int32(0); ; try++ {
+		if try > 0 {
+			if err := sleepRetryDelay(ctx, try); err != nil {
+				return zero, err
+			}
+		}
+
+		res, err := fn()
+		if err == nil {
+			return res, nil
+		}
+
+		var nonRetriable armcompute.NonRetriable
+		if ctx.Err() != nil || try >= common.RetryOptions.MaxRetries ||
+			!errors.Is(err, armcompute.ErrDecodingSKUPage) ||
+			errors.As(err, &nonRetriable) {
+			return zero, err
+		}
+
+		if log != nil {
+			log.Debugf("retrying interrupted Resource SKU catalog read, attempt %d of %d: %v", try+2, common.RetryOptions.MaxRetries+1, err)
+		}
+	}
+}
 
 // Zones returns zone information for the resource SKU
 func Zones(sku *sdkcompute.ResourceSKU) []string {
@@ -112,12 +174,23 @@ func rangeVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcompu
 
 // SelectVMSkusInCurrentRegion returns the requested VM SKUs for location.
 // It early-exits once all requested SKUs are found, avoiding decoding the
-// remainder of the (potentially 100+ MB) catalog.
-func SelectVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string, skuNames []string) (map[string]*sdkcompute.ResourceSKU, error) {
+// remainder of the (potentially 100+ MB) catalog. An interrupted catalog
+// read is retried with the SDK retry policy's semantics; see
+// retryInterruptedRead.
+func SelectVMSkusInCurrentRegion(ctx context.Context, log *logrus.Entry, resourceSkusClient armcompute.ResourceSKUsClient, location string, skuNames []string) (map[string]*sdkcompute.ResourceSKU, error) {
 	// Sort and compact so that we only have one instance of each SKU in the list
 	slices.Sort(skuNames)
 	skuNames = slices.Compact(skuNames)
 
+	return retryInterruptedRead(ctx, log, func() (map[string]*sdkcompute.ResourceSKU, error) {
+		return selectVMSkusInCurrentRegionOnce(ctx, resourceSkusClient, location, skuNames)
+	})
+}
+
+// skuNames must not contain duplicates: the early-exit compares
+// count against len(skuNames), so duplicates cause premature exit
+// with incomplete results.
+func selectVMSkusInCurrentRegionOnce(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string, skuNames []string) (map[string]*sdkcompute.ResourceSKU, error) {
 	vmskus := map[string]*sdkcompute.ResourceSKU{}
 
 	err := rangeVMSkusInCurrentRegion(ctx, resourceSkusClient, location, func(sku sdkcompute.ResourceSKU) bool {
@@ -137,8 +210,15 @@ func SelectVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcomp
 }
 
 // ListUnrestrictedVMSkusInCurrentRegion returns the names of all
-// unrestricted VM SKUs in location.
-func ListUnrestrictedVMSkusInCurrentRegion(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string) ([]string, error) {
+// unrestricted VM SKUs in location. An interrupted catalog read is
+// retried with the SDK retry policy's semantics; see retryInterruptedRead.
+func ListUnrestrictedVMSkusInCurrentRegion(ctx context.Context, log *logrus.Entry, resourceSkusClient armcompute.ResourceSKUsClient, location string) ([]string, error) {
+	return retryInterruptedRead(ctx, log, func() ([]string, error) {
+		return listUnrestrictedVMSkusInCurrentRegionOnce(ctx, resourceSkusClient, location)
+	})
+}
+
+func listUnrestrictedVMSkusInCurrentRegionOnce(ctx context.Context, resourceSkusClient armcompute.ResourceSKUsClient, location string) ([]string, error) {
 	vmskus := []string{}
 
 	err := rangeVMSkusInCurrentRegion(ctx, resourceSkusClient, location, func(sku sdkcompute.ResourceSKU) bool {

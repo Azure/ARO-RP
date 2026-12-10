@@ -4,18 +4,27 @@ package computeskus
 // Licensed under the Apache License 2.0.
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v7"
 
+	armcomputeaddons "github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/armcompute"
+	"github.com/Azure/ARO-RP/pkg/util/azureclient/azuresdk/common"
 	"github.com/Azure/ARO-RP/pkg/util/cmp"
 	mock_armcompute "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/armcompute"
 	"github.com/Azure/ARO-RP/pkg/util/pointerutils"
+	testlog "github.com/Azure/ARO-RP/test/util/log"
 )
 
 func TestZones(t *testing.T) {
@@ -482,7 +491,8 @@ func TestSelectVMSkusInCurrentRegion(t *testing.T) {
 			mock_skus := mock_armcompute.NewMockResourceSKUsClient(controller)
 			tt.mocks(mock_skus)
 
-			r, err := SelectVMSkusInCurrentRegion(t.Context(), mock_skus, "northus2", tt.vmSkus)
+			_, log := testlog.New()
+			r, err := SelectVMSkusInCurrentRegion(t.Context(), log, mock_skus, "northus2", tt.vmSkus)
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 			} else {
@@ -491,6 +501,217 @@ func TestSelectVMSkusInCurrentRegion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSelectVMSkusInCurrentRegionRetry(t *testing.T) {
+	// With retryDelay = 15s, the mock budget-exhaustion test would sleep
+	// ~95s (12-19.5s + 36-58.5s + 60s capped); tests need this near zero.
+	orig := retryDelayFn
+	retryDelayFn = func(int32) time.Duration { return 0 }
+	t.Cleanup(func() { retryDelayFn = orig })
+
+	sku := func(name string) armcompute.ResourceSKU {
+		return armcompute.ResourceSKU{
+			Name:         new(name),
+			ResourceType: new("virtualMachines"),
+			Locations:    pointerutils.ToSlicePtr([]string{"northus2"}),
+			LocationInfo: []*armcompute.ResourceSKULocationInfo{{Location: new("northus2")}},
+		}
+	}
+
+	// listOnce mocks one List call yielding names as complete SKUs, then the
+	// decode-stage error the streaming client produces for an interrupted
+	// response body.
+	listOnce := func(mrsc *mock_armcompute.MockResourceSKUsClient, err error, names ...string) *gomock.Call {
+		return mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+			Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+				for _, name := range names {
+					if !yield(sku(name), nil) {
+						return
+					}
+				}
+				if err != nil {
+					yield(armcompute.ResourceSKU{}, fmt.Errorf("%w: %w", armcomputeaddons.ErrDecodingSKUPage, err))
+				}
+			})
+	}
+
+	for _, tt := range []struct {
+		name       string
+		mocks      func(*mock_armcompute.MockResourceSKUsClient)
+		wantSKUs   []string
+		wantErrIs  []error
+		wantDebugs int
+	}{
+		{
+			name: "interrupted read is retried and the retry's SKUs are returned",
+			mocks: func(mrsc *mock_armcompute.MockResourceSKUsClient) {
+				gomock.InOrder(
+					listOnce(mrsc, io.ErrUnexpectedEOF, "bigmachine_v1"),
+					listOnce(mrsc, nil, "bigmachine_v1", "smallmachine_v4"),
+				)
+			},
+			wantSKUs:   []string{"bigmachine_v1", "smallmachine_v4"},
+			wantDebugs: 1,
+		},
+		{
+			name: "retry restarts from scratch, discarding the interrupted attempt",
+			mocks: func(mrsc *mock_armcompute.MockResourceSKUsClient) {
+				gomock.InOrder(
+					listOnce(mrsc, io.ErrUnexpectedEOF, "bigmachine_v1"),
+					listOnce(mrsc, nil, "smallmachine_v4"),
+				)
+			},
+			// bigmachine_v1 was yielded by the interrupted attempt only, so
+			// its absence from the result proves the discard.
+			wantSKUs:   []string{"smallmachine_v4"},
+			wantDebugs: 1,
+		},
+		{
+			name: "retries stop at the ARM-equivalent budget",
+			mocks: func(mrsc *mock_armcompute.MockResourceSKUsClient) {
+				listOnce(mrsc, io.ErrUnexpectedEOF, "bigmachine_v1").Times(int(common.RetryOptions.MaxRetries) + 1)
+			},
+			wantErrIs: []error{
+				ErrListVMResourceSKUs,
+				armcomputeaddons.ErrDecodingSKUPage,
+				io.ErrUnexpectedEOF,
+			},
+			wantDebugs: int(common.RetryOptions.MaxRetries),
+		},
+		{
+			name: "malformed JSON content is not retried",
+			mocks: func(mrsc *mock_armcompute.MockResourceSKUsClient) {
+				listOnce(mrsc, armcomputeaddons.NonRetriableError(&json.SyntaxError{Offset: 1}), "bigmachine_v1")
+			},
+			wantErrIs: []error{
+				ErrListVMResourceSKUs,
+				armcomputeaddons.ErrDecodingSKUPage,
+			},
+			wantDebugs: 0,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			mrsc := mock_armcompute.NewMockResourceSKUsClient(controller)
+			tt.mocks(mrsc)
+
+			h, log := testlog.New()
+			log.Logger.SetLevel(logrus.DebugLevel)
+			got, err := SelectVMSkusInCurrentRegion(t.Context(), log, mrsc, "northus2", []string{"bigmachine_v1", "smallmachine_v4"})
+
+			var debugs int
+			for _, entry := range h.AllEntries() {
+				require.Equal(t, logrus.DebugLevel, entry.Level)
+				debugs++
+			}
+			require.Equal(t, tt.wantDebugs, debugs)
+
+			if tt.wantErrIs != nil {
+				require.Error(t, err)
+				for _, target := range tt.wantErrIs {
+					require.ErrorIs(t, err, target)
+				}
+				if debugs == 0 {
+					var nonRetriable armcomputeaddons.NonRetriable
+					require.ErrorAs(t, err, &nonRetriable)
+					var syntaxErr *json.SyntaxError
+					require.ErrorAs(t, err, &syntaxErr)
+				}
+				return
+			}
+			require.NoError(t, err)
+			names := make([]string, 0, len(got))
+			for name := range got {
+				names = append(names, name)
+			}
+			require.ElementsMatch(t, tt.wantSKUs, names)
+		})
+	}
+}
+
+func TestSelectVMSkusInCurrentRegionRetryContextCanceledDuringBackoff(t *testing.T) {
+	orig := retryDelayFn
+	retryDelayFn = func(int32) time.Duration { return time.Hour }
+	t.Cleanup(func() { retryDelayFn = orig })
+
+	// The expired context must stop the retry during the backoff sleep,
+	// before a second List call is made.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	controller := gomock.NewController(t)
+	mrsc := mock_armcompute.NewMockResourceSKUsClient(controller)
+	mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+		Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+			yield(armcompute.ResourceSKU{}, fmt.Errorf("%w: %w", armcomputeaddons.ErrDecodingSKUPage, io.ErrUnexpectedEOF))
+		})
+
+	h, log := testlog.New()
+	log.Logger.SetLevel(logrus.DebugLevel)
+	_, err := SelectVMSkusInCurrentRegion(ctx, log, mrsc, "northus2", []string{"bigmachine_v1"})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, h.AllEntries(), 1)
+	require.Equal(t, logrus.DebugLevel, h.AllEntries()[0].Level)
+}
+
+func TestCalculateRetryDelay(t *testing.T) {
+	// ((2^try)-1) * common.RetryOptions.RetryDelay * jitter [0.8, 1.3),
+	// capped at common.RetryOptions.MaxRetryDelay.
+	rd := common.RetryOptions.RetryDelay
+	md := common.RetryOptions.MaxRetryDelay
+
+	d1 := calculateRetryDelay(1)
+	require.GreaterOrEqual(t, d1, time.Duration(float64(rd)*0.8))
+	require.Less(t, d1, time.Duration(float64(rd)*1.3))
+
+	d2 := calculateRetryDelay(2)
+	require.GreaterOrEqual(t, d2, time.Duration(float64(3*rd)*0.8))
+	require.Less(t, d2, time.Duration(float64(3*rd)*1.3))
+
+	// 7 * 15s = 105s * jitter, always above the 60s cap.
+	d3 := calculateRetryDelay(3)
+	require.Equal(t, md, d3)
+}
+
+func TestListUnrestrictedSKUNamesRetry(t *testing.T) {
+	orig := retryDelayFn
+	retryDelayFn = func(int32) time.Duration { return 0 }
+	t.Cleanup(func() { retryDelayFn = orig })
+
+	sku := func(name string) armcompute.ResourceSKU {
+		return armcompute.ResourceSKU{
+			Name:         new(name),
+			ResourceType: new("virtualMachines"),
+			Locations:    pointerutils.ToSlicePtr([]string{"northus2"}),
+			LocationInfo: []*armcompute.ResourceSKULocationInfo{{Location: new("northus2")}},
+		}
+	}
+
+	controller := gomock.NewController(t)
+	mrsc := mock_armcompute.NewMockResourceSKUsClient(controller)
+	gomock.InOrder(
+		mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+			Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+				if !yield(sku("bigmachine_v1"), nil) {
+					return
+				}
+				yield(armcompute.ResourceSKU{}, fmt.Errorf("%w: %w", armcomputeaddons.ErrDecodingSKUPage, io.ErrUnexpectedEOF))
+			}),
+		mrsc.EXPECT().List(gomock.Any(), "location eq northus2", false).
+			Return(func(yield func(armcompute.ResourceSKU, error) bool) {
+				yield(sku("smallmachine_v4"), nil)
+			}),
+	)
+
+	_, log := testlog.New()
+	r, err := ListUnrestrictedVMSkusInCurrentRegion(t.Context(), log, mrsc, "northus2")
+
+	require.NoError(t, err)
+	// The interrupted attempt yielded bigmachine_v1 only, so its absence
+	// from the result proves the retry started from scratch.
+	require.Equal(t, []string{"smallmachine_v4"}, r)
 }
 
 func TestListUnrestrictedSKUNames(t *testing.T) {
@@ -779,7 +1000,8 @@ func TestListUnrestrictedSKUNames(t *testing.T) {
 			mock_skus := mock_armcompute.NewMockResourceSKUsClient(controller)
 			tt.mocks(mock_skus)
 
-			r, err := ListUnrestrictedVMSkusInCurrentRegion(t.Context(), mock_skus, "northus2")
+			_, log := testlog.New()
+			r, err := ListUnrestrictedVMSkusInCurrentRegion(t.Context(), log, mock_skus, "northus2")
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 			} else {

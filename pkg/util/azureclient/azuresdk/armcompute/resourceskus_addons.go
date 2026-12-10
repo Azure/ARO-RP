@@ -86,7 +86,7 @@ func (c *resourceSKUsClient) List(ctx context.Context, filter string, includeExt
 
 				next, cont, err := streamResourceSKUsPage(resp.Body, yield)
 				if err != nil {
-					return resourceSKUsPage{}, fmt.Errorf("decoding resource SKUs page: %w", err)
+					return resourceSKUsPage{}, fmt.Errorf("%w: %w", ErrDecodingSKUPage, markJSONContentError(err))
 				}
 				if !cont {
 					stopped = true
@@ -104,6 +104,52 @@ func (c *resourceSKUsClient) List(ctx context.Context, filter string, includeExt
 			}
 		}
 	}
+}
+
+// ErrDecodingSKUPage wraps errors from decoding the streamed SKU
+// response body, which happens after azcore's retry policy has returned
+// (the streaming List skips body download). The retry driver in
+// pkg/util/computeskus uses this sentinel to retry such failures.
+// Request-level errors never carry it.
+var ErrDecodingSKUPage = errors.New("decoding resource SKUs page")
+
+// NonRetriable mirrors the Azure SDK's marker for errors that should
+// not be retried (sdk/internal/errorinfo, import-protected). An error
+// implementing this satisfies the SDK's check as well as ours.
+type NonRetriable interface {
+	error
+	NonRetriable()
+}
+
+// NonRetriableError marks err as non-retriable.
+func NonRetriableError(err error) error {
+	if errors.As(err, new(NonRetriable)) {
+		return err
+	}
+	return &nonRetriableError{err}
+}
+
+type nonRetriableError struct {
+	error
+}
+
+func (*nonRetriableError) NonRetriable() {}
+
+func (e *nonRetriableError) Unwrap() error { return e.error }
+
+// markJSONContentError marks deterministic JSON errors (syntax, wrong
+// types) as non-retriable. These surface from structural tokens and
+// simple-typed field decodes, where errors.As can reach the underlying
+// JSON types, not from SKU Unmarshal, which is marked directly in
+// streamResourceSKUsPage (any failure there is content: the bytes are
+// already in memory).
+func markJSONContentError(err error) error {
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+		return NonRetriableError(err)
+	}
+	return err
 }
 
 // skipBodyDownload stops the pipeline from fully buffering the response
@@ -171,9 +217,17 @@ func streamResourceSKUsPage(body io.ReadCloser, yield func(armcompute.ResourceSK
 				return "", false, err
 			}
 			for dec.More() {
-				var sku armcompute.ResourceSKU
-				if err := dec.Decode(&sku); err != nil {
+				// Raw decode from the stream: only interrupted reads
+				// fail here (retryable). The Unmarshal below works on
+				// complete in-memory bytes, so its failures are
+				// deterministic content (non-retryable).
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
 					return "", false, err
+				}
+				var sku armcompute.ResourceSKU
+				if err := json.Unmarshal(raw, &sku); err != nil {
+					return "", false, NonRetriableError(err)
 				}
 				if !yield(sku, nil) {
 					return "", false, nil
