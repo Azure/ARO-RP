@@ -84,7 +84,8 @@ func NewFakeOpenShiftVersions(uuid uuid.Generator) (db database.OpenShiftVersion
 	return db, client
 }
 
-func NewFakePlatformWorkloadIdentityRoleSets(uuid uuid.Generator) (db database.PlatformWorkloadIdentityRoleSets, client *cosmosdb.FakePlatformWorkloadIdentityRoleSetDocumentClient) {
+func NewFakePlatformWorkloadIdentityRoleSets() (db database.PlatformWorkloadIdentityRoleSets, client *cosmosdb.FakePlatformWorkloadIdentityRoleSetDocumentClient) {
+	uuid := deterministicuuid.NewTestUUIDGenerator(deterministicuuid.PLATFORM_WORKLOAD_IDENTITY_ROLE_SETS)
 	client = cosmosdb.NewFakePlatformWorkloadIdentityRoleSetDocumentClient(jsonHandle)
 	db = database.NewPlatformWorkloadIdentityRoleSetsWithProvidedClient(client, uuid)
 	return db, client

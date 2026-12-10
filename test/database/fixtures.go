@@ -38,8 +38,7 @@ type Fixture struct {
 	maintenanceSchedulesDatabase             database.MaintenanceSchedules
 	poolWorkerDatabase                       database.PoolWorkers
 
-	openShiftVersionsUUID                uuid.Generator
-	platformWorkloadIdentityRoleSetsUUID uuid.Generator
+	openShiftVersionsUUID uuid.Generator
 }
 
 func NewFixture() *Fixture {
@@ -96,9 +95,8 @@ func (f *Fixture) WithOpenShiftVersions(db database.OpenShiftVersions, uuid uuid
 	return f
 }
 
-func (f *Fixture) WithPlatformWorkloadIdentityRoleSets(db database.PlatformWorkloadIdentityRoleSets, uuid uuid.Generator) *Fixture {
+func (f *Fixture) WithPlatformWorkloadIdentityRoleSets(db database.PlatformWorkloadIdentityRoleSets) *Fixture {
 	f.platformWorkloadIdentityRoleSetsDatabase = db
-	f.platformWorkloadIdentityRoleSetsUUID = uuid
 	return f
 }
 
