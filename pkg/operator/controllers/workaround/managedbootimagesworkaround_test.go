@@ -71,6 +71,14 @@ func workerMachineSetManager(mode operatorv1.MachineManagerSelectorMode) operato
 	}
 }
 
+func partialWorkerMachineSetManager() operatorv1.MachineManager {
+	m := workerMachineSetManager(operatorv1.Partial)
+	m.Selection.Partial = &operatorv1.PartialSelector{
+		MachineResourceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"boot-images": "managed"}},
+	}
+	return m
+}
+
 func TestManagedBootImagesWorkaround(t *testing.T) {
 	errFail := errors.New("failed client")
 	enabled := map[string]string{
@@ -88,23 +96,23 @@ func TestManagedBootImagesWorkaround(t *testing.T) {
 		expectedErr        error
 	}{
 		{
-			desc:               "absent flag is enabled and opts out on a stable 4.21 cluster",
+			desc:               "absent flag is enabled and opts in on a stable 4.21 cluster",
 			clusterFlags:       map[string]string{},
 			clusterVersion:     version.NewVersion(4, 21, 22),
 			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration()},
 			expectedIsRequired: true,
-			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)},
+			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)},
 		},
 		{
-			desc: "explicitly disabled, existing opt-in is left alone",
+			desc: "explicitly disabled, existing opt-out is left alone",
 			clusterFlags: map[string]string{
 				operator.ManagedBootImagesWorkaroundEnabled: operator.FlagFalse,
 			},
 			clusterVersion: version.NewVersion(4, 21, 22),
 			objects: []client.Object{
-				machineConfiguration(workerMachineSetManager(operatorv1.All)),
+				machineConfiguration(workerMachineSetManager(operatorv1.None)),
 			},
-			expectedManagers: []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)},
+			expectedManagers: []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)},
 		},
 		{
 			desc:           "not required before 4.21",
@@ -154,15 +162,23 @@ func TestManagedBootImagesWorkaround(t *testing.T) {
 			},
 		},
 		{
-			desc:               "existing worker mode All is left alone",
+			desc:               "existing worker mode None is left alone",
 			clusterFlags:       enabled,
 			clusterVersion:     version.NewVersion(4, 21, 22),
-			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration(workerMachineSetManager(operatorv1.All))},
+			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration(workerMachineSetManager(operatorv1.None))},
 			expectedIsRequired: true,
-			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)},
+			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)},
 		},
 		{
-			desc:           "control plane entry is kept and worker opt-out is appended",
+			desc:               "existing worker mode Partial is left alone",
+			clusterFlags:       enabled,
+			clusterVersion:     version.NewVersion(4, 21, 22),
+			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration(partialWorkerMachineSetManager())},
+			expectedIsRequired: true,
+			expectedManagers:   []operatorv1.MachineManager{partialWorkerMachineSetManager()},
+		},
+		{
+			desc:           "control plane entry is kept and worker opt-in is appended",
 			clusterFlags:   enabled,
 			clusterVersion: version.NewVersion(4, 21, 22),
 			objects: []client.Object{
@@ -184,7 +200,7 @@ func TestManagedBootImagesWorkaround(t *testing.T) {
 						Mode: operatorv1.None,
 					},
 				},
-				workerMachineSetManager(operatorv1.None),
+				workerMachineSetManager(operatorv1.All),
 			},
 		},
 	}
@@ -253,14 +269,14 @@ func TestManagedBootImagesPatchLeavesNodeDisruptionPolicy(t *testing.T) {
 
 	got := &operatorv1.MachineConfiguration{}
 	r.NoError(cl.Get(t.Context(), types.NamespacedName{Name: machineConfigurationName}, got))
-	r.Equal([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)}, got.Spec.ManagedBootImages.MachineManagers)
+	r.Equal([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)}, got.Spec.ManagedBootImages.MachineManagers)
 	r.Equal(mc.Spec.NodeDisruptionPolicy.Files, got.Spec.NodeDisruptionPolicy.Files)
 }
 
 func TestManagedBootImagesPatchOnlyTouchesMachineManagers(t *testing.T) {
 	r := require.New(t)
 
-	patchBytes, err := managedBootImagesPatch("42", []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)})
+	patchBytes, err := managedBootImagesPatch("42", []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)})
 	r.NoError(err)
 	r.NotContains(string(patchBytes), "nodeDisruptionPolicy")
 	r.NotContains(string(patchBytes), "sshkey")
@@ -290,7 +306,7 @@ func TestManagedBootImagesConcurrentChangeIsNotOverwritten(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		mc.Spec.ManagedBootImages.MachineManagers = []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)}
+		mc.Spec.ManagedBootImages.MachineManagers = []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)}
 		return fake.Update(t.Context(), mc)
 	})
 
@@ -299,7 +315,7 @@ func TestManagedBootImagesConcurrentChangeIsNotOverwritten(t *testing.T) {
 
 	got := &operatorv1.MachineConfiguration{}
 	r.NoError(fake.Get(t.Context(), types.NamespacedName{Name: machineConfigurationName}, got))
-	r.Equal([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)}, got.Spec.ManagedBootImages.MachineManagers)
+	r.Equal([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)}, got.Spec.ManagedBootImages.MachineManagers)
 }
 
 func mapKeys(m map[string]any) []string {

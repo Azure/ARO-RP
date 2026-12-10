@@ -31,9 +31,12 @@ const machineConfigurationName = "cluster"
 // OpenShift 4.21 blocks a non-forced upgrade to 4.22 on Azure when
 // spec.managedBootImages has no machinesets entry (AdminAckRequired). Status
 // showing mode None is only the platform default and does not clear the gate.
-// mode None is the explicit opt-out: it preserves the pre-4.22 behavior where
-// worker boot images are not rewritten. An entry that is already present, of
-// any mode, is an explicit choice and is left alone.
+// mode All is the explicit opt-in: it adopts the OpenShift 4.22 default where
+// the MCO keeps worker MachineSet boot images up to date. MCO-managed boot
+// images were confirmed not to trip MCO boot image skew enforcement or the ARO
+// operator's MachineValid image publisher/offer check on marketplace-image
+// clusters (ARO-30849). An entry that is already present, of any mode, is an
+// explicit choice and is left alone.
 type managedBootImagesWorkaround struct {
 	log    *logrus.Entry
 	client client.Client
@@ -47,14 +50,14 @@ func NewManagedBootImagesWorkaround(log *logrus.Entry, client client.Client) *ma
 
 // Name implements [Workaround].
 func (w *managedBootImagesWorkaround) Name() string {
-	return "MachineConfiguration managedBootImages opt-out for worker MachineSets"
+	return "MachineConfiguration managedBootImages opt-in for worker MachineSets"
 }
 
 // IsRequired implements [Workaround].
 //
 // It is required on 4.21 only. Before 4.21 the field is not part of the upgrade
-// gate. On 4.22 and later an empty spec means the platform default, which is
-// worker boot image updates enabled, and writing mode None would turn that off.
+// gate. On 4.22 and later an empty spec already means the platform default,
+// which is worker boot image updates enabled, so nothing needs to be written.
 // It is also not applied while the cluster is upgrading.
 func (w *managedBootImagesWorkaround) IsRequired(ctx context.Context, clusterVersion version.Version, cluster *arov1alpha1.Cluster) (bool, error) {
 	if !managedBootImagesEnabled(cluster.Spec.OperatorFlags) {
@@ -88,7 +91,7 @@ func managedBootImagesEnabled(flags arov1alpha1.OperatorFlags) bool {
 }
 
 // Ensure implements [Workaround]. It appends a worker MachineSet manager with
-// mode None when that resource is absent. Control plane machine sets and any
+// mode All when that resource is absent. Control plane machine sets and any
 // existing worker entry are not changed.
 func (w *managedBootImagesWorkaround) Ensure(ctx context.Context) error {
 	mc := &operatorv1.MachineConfiguration{}
@@ -104,12 +107,12 @@ func (w *managedBootImagesWorkaround) Ensure(ctx context.Context) error {
 		return nil
 	}
 
-	w.log.Info("setting MachineConfiguration worker MachineSet boot image management to None")
+	w.log.Info("setting MachineConfiguration worker MachineSet boot image management to All")
 	managers := append(mc.Spec.ManagedBootImages.MachineManagers, operatorv1.MachineManager{
 		Resource: operatorv1.MachineSets,
 		APIGroup: operatorv1.MachineAPI,
 		Selection: operatorv1.MachineManagerSelector{
-			Mode: operatorv1.None,
+			Mode: operatorv1.All,
 		},
 	})
 	// A full Update reserializes nodeDisruptionPolicy. Its Go fields have no
@@ -147,7 +150,7 @@ func managedBootImagesPatch(resourceVersion string, managers []operatorv1.Machin
 
 // Remove implements [Workaround]. The spec entry is intentionally never removed.
 // Removing it would put a 4.21 cluster back behind the upgrade gate, and on 4.22
-// it would discard an explicit opt-out.
+// it would discard an explicit choice.
 func (w *managedBootImagesWorkaround) Remove(ctx context.Context) error {
 	return nil
 }
