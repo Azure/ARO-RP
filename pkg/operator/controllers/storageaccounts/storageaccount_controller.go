@@ -5,6 +5,7 @@ package storageaccounts
 
 import (
 	"context"
+	"os"
 
 	"github.com/sirupsen/logrus"
 
@@ -75,6 +76,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 
 	if !instance.Spec.OperatorFlags.GetSimpleBoolean(operator.StorageAccountsEnabled) {
 		r.log.Debug("controller is disabled")
+		return reconcile.Result{}, nil
+	}
+
+	if os.Getenv("AZURE_FEDERATED_TOKEN_FILE") != "" {
+		r.log.Debug("controller is disabled for workload identity clusters")
 		return reconcile.Result{}, nil
 	}
 

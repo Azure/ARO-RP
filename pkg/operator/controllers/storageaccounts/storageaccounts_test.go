@@ -12,6 +12,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	mgmtstorage "github.com/Azure/azure-sdk-for-go/services/storage/mgmt/2021-09-01/storage"
@@ -101,6 +102,30 @@ func getValidSubnet(resourceId string) *armnetwork.Subnet {
 		s.Properties.ServiceEndpoints = append(s.Properties.ServiceEndpoints, se)
 	}
 	return s
+}
+
+func TestReconcileWorkloadIdentitySkip(t *testing.T) {
+	_, log := testlog.LogForTesting(t)
+
+	instance := getValidClusterInstance(true)
+	instance.ObjectMeta = metav1.ObjectMeta{Name: arov1alpha1.SingletonClusterName}
+
+	clientFake := testclienthelper.NewAROFakeClientBuilder(instance).Build()
+
+	r := &Reconciler{
+		log:    log,
+		client: clientFake,
+	}
+
+	t.Setenv("AZURE_FEDERATED_TOKEN_FILE", "/var/run/secrets/openshift/serviceaccount/token")
+
+	result, err := r.Reconcile(context.Background(), reconcile.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != (reconcile.Result{}) {
+		t.Errorf("expected empty result, got %v", result)
+	}
 }
 
 func TestReconcileManager(t *testing.T) {
