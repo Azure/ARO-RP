@@ -35,7 +35,7 @@ func (m *manager) validateResources(ctx context.Context) error {
 func (m *manager) validateZones(ctx context.Context) error {
 	location := m.doc.OpenShiftCluster.Location
 
-	filteredSkus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, m.armResourceSKUs, location, []string{
+	filteredSkus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, m.log, m.armResourceSKUs, location, []string{
 		string(m.doc.OpenShiftCluster.Properties.MasterProfile.VMSize),
 		string(m.doc.OpenShiftCluster.Properties.WorkerProfiles[0].VMSize),
 	})
