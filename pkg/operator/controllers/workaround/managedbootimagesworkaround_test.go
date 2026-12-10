@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -259,7 +260,7 @@ func TestManagedBootImagesPatchLeavesNodeDisruptionPolicy(t *testing.T) {
 func TestManagedBootImagesPatchOnlyTouchesMachineManagers(t *testing.T) {
 	r := require.New(t)
 
-	patchBytes, err := managedBootImagesPatch([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)})
+	patchBytes, err := managedBootImagesPatch("42", []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)})
 	r.NoError(err)
 	r.NotContains(string(patchBytes), "nodeDisruptionPolicy")
 	r.NotContains(string(patchBytes), "sshkey")
@@ -269,6 +270,36 @@ func TestManagedBootImagesPatchOnlyTouchesMachineManagers(t *testing.T) {
 	spec, ok := patch["spec"].(map[string]any)
 	r.True(ok)
 	r.Equal([]string{"managedBootImages"}, mapKeys(spec))
+
+	metadata, ok := patch["metadata"].(map[string]any)
+	r.True(ok)
+	r.Equal(map[string]any{"resourceVersion": "42"}, metadata)
+}
+
+// An explicit choice written after Ensure reads MachineConfiguration must not be
+// overwritten by the stale manager list. The patch must fail with a conflict so
+// that the reconcile is retried against the newer object.
+func TestManagedBootImagesConcurrentChangeIsNotOverwritten(t *testing.T) {
+	r := require.New(t)
+	_, log := testlog.LogForTesting(t)
+
+	fake := testclienthelper.NewAROFakeClientBuilder(machineConfiguration()).Build()
+	cl := testclienthelper.NewHookingClient(fake).WithPrePatchHook(func(client.Object) error {
+		mc := &operatorv1.MachineConfiguration{}
+		err := fake.Get(t.Context(), types.NamespacedName{Name: machineConfigurationName}, mc)
+		if err != nil {
+			return err
+		}
+		mc.Spec.ManagedBootImages.MachineManagers = []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)}
+		return fake.Update(t.Context(), mc)
+	})
+
+	err := NewManagedBootImagesWorkaround(log, cl).Ensure(t.Context())
+	r.True(kerrors.IsConflict(err), "expected a conflict, got %v", err)
+
+	got := &operatorv1.MachineConfiguration{}
+	r.NoError(fake.Get(t.Context(), types.NamespacedName{Name: machineConfigurationName}, got))
+	r.Equal([]operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)}, got.Spec.ManagedBootImages.MachineManagers)
 }
 
 func mapKeys(m map[string]any) []string {

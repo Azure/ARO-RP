@@ -116,15 +116,23 @@ func (w *managedBootImagesWorkaround) Ensure(ctx context.Context) error {
 	// omitempty, so an unset sshkey is written back as actions: null and the
 	// API rejects the whole object (sshkey.actions is required). Patch only
 	// the boot image list.
-	patchBytes, err := managedBootImagesPatch(managers)
+	patchBytes, err := managedBootImagesPatch(mc.ResourceVersion, managers)
 	if err != nil {
 		return err
 	}
 	return w.client.Patch(ctx, mc, client.RawPatch(types.MergePatchType, patchBytes))
 }
 
-func managedBootImagesPatch(managers []operatorv1.MachineManager) ([]byte, error) {
+// managedBootImagesPatch returns a merge patch that replaces the machine manager
+// list. A merge patch replaces lists wholesale, so it carries the resourceVersion
+// that was read: if the object has changed since (the read may also come from a
+// stale cache), the API server rejects the patch with a conflict instead of
+// overwriting the newer entries, and the reconcile is retried.
+func managedBootImagesPatch(resourceVersion string, managers []operatorv1.MachineManager) ([]byte, error) {
 	patchBytes, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"resourceVersion": resourceVersion,
+		},
 		"spec": map[string]any{
 			"managedBootImages": map[string]any{
 				"machineManagers": managers,
