@@ -331,7 +331,8 @@ func TestValidateVMSku(t *testing.T) {
 					}
 				})
 
-			err := validateVMSku(context.Background(), oc, resourceSkusClient)
+			s := skuValidator{}
+			err := s.validateVMSku(context.Background(), oc, resourceSkusClient)
 			utilerror.AssertErrorMessage(t, err, tt.wantErr)
 		})
 	}
