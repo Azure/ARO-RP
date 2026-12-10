@@ -5,19 +5,26 @@ package workaround
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	configv1 "github.com/openshift/api/config/v1"
+	operatorv1 "github.com/openshift/api/operator/v1"
 
 	"github.com/Azure/ARO-RP/pkg/operator"
 	arov1alpha1 "github.com/Azure/ARO-RP/pkg/operator/apis/aro.openshift.io/v1alpha1"
@@ -111,4 +118,78 @@ func TestWorkaroundReconciler(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingRESTMapper returns err for every RESTMapping lookup.
+type failingRESTMapper struct {
+	meta.RESTMapper
+	err error
+}
+
+func (m failingRESTMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
+	return nil, m.err
+}
+
+func TestAPIServed(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, configv1.AddToScheme(scheme))
+	require.NoError(t, operatorv1.AddToScheme(scheme))
+
+	servedMapper := meta.NewDefaultRESTMapper(nil)
+	servedMapper.Add(configv1.GroupVersion.WithKind("ImageDigestMirrorSet"), meta.RESTScopeRoot)
+
+	mappingErr := errors.New("discovery failed")
+
+	for _, tt := range []struct {
+		name       string
+		mapper     meta.RESTMapper
+		scheme     *runtime.Scheme
+		obj        client.Object
+		wantKind   string
+		wantServed bool
+		wantErr    error
+	}{
+		{
+			name:       "kind served by the cluster",
+			mapper:     servedMapper,
+			scheme:     scheme,
+			obj:        &configv1.ImageDigestMirrorSet{},
+			wantKind:   "ImageDigestMirrorSet",
+			wantServed: true,
+		},
+		{
+			name:     "kind not served by the cluster is skipped without error",
+			mapper:   servedMapper,
+			scheme:   scheme,
+			obj:      &operatorv1.MachineConfiguration{},
+			wantKind: "MachineConfiguration",
+		},
+		{
+			name:     "other mapping errors are returned",
+			mapper:   failingRESTMapper{err: mappingErr},
+			scheme:   scheme,
+			obj:      &configv1.ImageDigestMirrorSet{},
+			wantKind: "ImageDigestMirrorSet",
+			wantErr:  mappingErr,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := require.New(t)
+
+			gvk, served, err := apiServed(tt.mapper, tt.scheme, tt.obj)
+			if tt.wantErr != nil {
+				r.ErrorIs(err, tt.wantErr)
+			} else {
+				r.NoError(err)
+			}
+			r.Equal(tt.wantKind, gvk.Kind)
+			r.Equal(tt.wantServed, served)
+		})
+	}
+
+	t.Run("kind missing from the scheme is an error", func(t *testing.T) {
+		_, served, err := apiServed(servedMapper, runtime.NewScheme(), &configv1.ImageDigestMirrorSet{})
+		require.Error(t, err)
+		require.False(t, served)
+	})
 }

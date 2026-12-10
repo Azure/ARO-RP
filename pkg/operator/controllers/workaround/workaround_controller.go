@@ -12,11 +12,14 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -112,33 +115,39 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&configv1.ClusterVersion{}, &handler.EnqueueRequestForObject{}, builder.WithPredicates(predicates.ClusterVersion)).
 		Named(ControllerName)
 
-	// MachineConfiguration is not served on every cluster this operator runs on.
-	// Watching a kind the cluster does not serve would fail the cache sync and crash the operator.
-	gk := operatorv1.GroupVersion.WithKind("MachineConfiguration").GroupKind()
-	_, err := mgr.GetRESTMapper().RESTMapping(gk, operatorv1.GroupVersion.Version)
-	switch {
-	case meta.IsNoMatchError(err):
-		r.log.Info("skipping MachineConfiguration watch because the API is unavailable")
-	case err != nil:
-		return fmt.Errorf("mapping MachineConfiguration API: %w", err)
-	default:
-		// re-reconcile quickly if MachineConfiguration/cluster is changed or deleted
-		b = b.Watches(&operatorv1.MachineConfiguration{}, &handler.EnqueueRequestForObject{})
-	}
-
-	// ImageDigestMirrorSet only exists from 4.13. Watching a kind the cluster
-	// does not serve would fail the cache sync and crash the operator.
-	gk = configv1.GroupVersion.WithKind("ImageDigestMirrorSet").GroupKind()
-	_, err = mgr.GetRESTMapper().RESTMapping(gk, configv1.GroupVersion.Version)
-	switch {
-	case meta.IsNoMatchError(err):
-		r.log.Info("skipping ImageDigestMirrorSet watch because the API is unavailable")
-	case err != nil:
-		return fmt.Errorf("mapping ImageDigestMirrorSet API: %w", err)
-	default:
-		// re-reconcile quickly if an ImageDigestMirrorSet is changed or deleted
-		b = b.Watches(&configv1.ImageDigestMirrorSet{}, &handler.EnqueueRequestForObject{})
+	// Re-reconcile quickly when these are changed or deleted. MachineConfiguration
+	// is not served on every cluster this operator runs on, and
+	// ImageDigestMirrorSet only exists from 4.13.
+	for _, obj := range []client.Object{&operatorv1.MachineConfiguration{}, &configv1.ImageDigestMirrorSet{}} {
+		gvk, served, err := apiServed(mgr.GetRESTMapper(), mgr.GetScheme(), obj)
+		if err != nil {
+			return err
+		}
+		if !served {
+			r.log.Infof("skipping %s watch because the API is unavailable", gvk.Kind)
+			continue
+		}
+		b = b.Watches(obj, &handler.EnqueueRequestForObject{})
 	}
 
 	return b.Complete(r)
+}
+
+// apiServed reports whether the cluster serves the API of obj. Watching a kind
+// the cluster does not serve would fail the cache sync and crash the operator.
+func apiServed(mapper meta.RESTMapper, scheme *runtime.Scheme, obj client.Object) (schema.GroupVersionKind, bool, error) {
+	gvk, err := apiutil.GVKForObject(obj, scheme)
+	if err != nil {
+		return schema.GroupVersionKind{}, false, err
+	}
+
+	_, err = mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	switch {
+	case meta.IsNoMatchError(err):
+		return gvk, false, nil
+	case err != nil:
+		return gvk, false, fmt.Errorf("mapping %s API: %w", gvk.Kind, err)
+	}
+
+	return gvk, true, nil
 }
