@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -139,10 +140,12 @@ func MigrateInternalLoadBalancerZones(
 		return doc, fmt.Errorf("failure disassociating LB frontend IP from PLS: %w", err)
 	}
 
-	// STEP TWO: delete the existing frontend IP configuration and LB rules
-	// keep the bogus config since it's in use by the PLS
-	lb.Properties.FrontendIPConfigurations = []*armnetwork_sdk.FrontendIPConfiguration{temporaryFIPConfig}
-	lb.Properties.LoadBalancingRules = []*armnetwork_sdk.LoadBalancingRule{}
+	// STEP TWO: delete the existing frontend IP configuration and the LB rules
+	// that reference it. Keep the bogus config since it's in use by the PLS,
+	// and keep any other frontend IP configurations and rules (for example
+	// those created by the cloud provider for internal LoadBalancer Services).
+	lb.Properties.FrontendIPConfigurations = withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, internalLBFrontendIPName)
+	lb.Properties.LoadBalancingRules = withoutRulesForFrontendIPConfiguration(lb.Properties.LoadBalancingRules, internalLBFrontendIPName)
 	log.Info("removing old frontend IP")
 	err = arm.Retryable(ctx, func() error {
 		return armLoadBalancersClient.CreateOrUpdateAndWait(ctx, resourceGroupName, lbName, *lb, nil)
@@ -240,7 +243,12 @@ func MigrateInternalLoadBalancerZones(
 
 	// STEP FIVE: remove bogus frontend IP to clean up
 	log.Info("cleaning up temporary frontend IP")
-	lb.Properties.FrontendIPConfigurations = []*armnetwork_sdk.FrontendIPConfiguration{newFrontendIP}
+	// keep the API frontend IP first, since FixSSH has historically used the
+	// first frontend IP configuration for the SSH rules
+	lb.Properties.FrontendIPConfigurations = append(
+		[]*armnetwork_sdk.FrontendIPConfiguration{newFrontendIP},
+		withoutFrontendIPConfiguration(withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, temporaryFIPName), internalLBFrontendIPName)...,
+	)
 	err = arm.Retryable(ctx, func() error {
 		return armLoadBalancersClient.CreateOrUpdateAndWait(ctx, resourceGroupName, lbName, *lb, nil)
 	}, log, "cleaning up temporary frontend IP from load balancer "+lbName)
@@ -260,6 +268,35 @@ func MigrateInternalLoadBalancerZones(
 		return doc, fmt.Errorf("failure updating cluster doc with load balancer zones: %w", err)
 	}
 	return doc, nil
+}
+
+// withoutFrontendIPConfiguration returns the frontend IP configurations other
+// than the one with the given name.
+func withoutFrontendIPConfiguration(configs []*armnetwork_sdk.FrontendIPConfiguration, name string) []*armnetwork_sdk.FrontendIPConfiguration {
+	result := []*armnetwork_sdk.FrontendIPConfiguration{}
+	for _, c := range configs {
+		if c.Name != nil && strings.EqualFold(*c.Name, name) {
+			continue
+		}
+		result = append(result, c)
+	}
+	return result
+}
+
+// withoutRulesForFrontendIPConfiguration returns the load balancing rules
+// other than those that reference the frontend IP configuration with the given
+// name.
+func withoutRulesForFrontendIPConfiguration(rules []*armnetwork_sdk.LoadBalancingRule, name string) []*armnetwork_sdk.LoadBalancingRule {
+	suffix := strings.ToLower("/frontendIPConfigurations/" + name)
+	result := []*armnetwork_sdk.LoadBalancingRule{}
+	for _, r := range rules {
+		if r.Properties != nil && r.Properties.FrontendIPConfiguration != nil && r.Properties.FrontendIPConfiguration.ID != nil &&
+			strings.HasSuffix(strings.ToLower(*r.Properties.FrontendIPConfiguration.ID), suffix) {
+			continue
+		}
+		result = append(result, r)
+	}
+	return result
 }
 
 func GetInternalLoadBalancer(ctx context.Context, armLoadBalancersClient armnetwork.LoadBalancersClient, ocProps api.OpenShiftClusterProperties) (*armnetwork_sdk.LoadBalancer, error) {

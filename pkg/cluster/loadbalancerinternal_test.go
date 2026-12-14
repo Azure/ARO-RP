@@ -254,6 +254,8 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 		architectureVersion api.ArchitectureVersion
 		internalLBName      string
 		backendPoolName     string
+		extraFrontends      []*armnetwork.FrontendIPConfiguration
+		extraRules          []*armnetwork.LoadBalancingRule
 		mocks               func(lbs *mock_armnetwork.MockLoadBalancersClient, sku *mock_armcompute.MockResourceSKUsClient, plses *mock_armnetwork.MockPrivateLinkServicesClient)
 		wantErr             error
 		expectedLogs        []testlog.ExpectedLogEntry
@@ -330,6 +332,58 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:                "performed, zonal, v2, other frontend IPs and rules preserved",
+			architectureVersion: api.ArchitectureVersionV2,
+			internalLBName:      infraID + "-internal",
+			backendPoolName:     infraID,
+			extraFrontends: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(infraID + "-internal/frontendIPConfigurations/a0123456789abcdef"),
+					Name: new("a0123456789abcdef"),
+				},
+			},
+			extraRules: []*armnetwork.LoadBalancingRule{
+				{
+					Name: new("a0123456789abcdef-TCP-443"),
+					Properties: &armnetwork.LoadBalancingRulePropertiesFormat{
+						FrontendIPConfiguration: &armnetwork.SubResource{
+							ID: new(infraID + "-internal/frontendIPConfigurations/a0123456789abcdef"),
+						},
+					},
+				},
+			},
+			expectedLogs: []testlog.ExpectedLogEntry{
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("load balancer zonal migration: starting critical section"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("removing old frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("updating internal load balancer with zone-redundant frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("reassociating frontend IP with PLS"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("cleaning up temporary frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("critical section complete, api-int migrated"),
+				},
+			},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -341,23 +395,44 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 			env.EXPECT().FeatureIsSet(gomock.Any()).AnyTimes().Return(false)
 			env.EXPECT().Now().AnyTimes().Return(time.Unix(1756868836, 0))
 
+			// frontends and rules builds a fresh slice of the given items followed
+			// by the test case's extra (non-API) items, which must be preserved
+			frontends := func(items ...*armnetwork.FrontendIPConfiguration) []*armnetwork.FrontendIPConfiguration {
+				return append(items, tt.extraFrontends...)
+			}
+			rules := func(items ...*armnetwork.LoadBalancingRule) []*armnetwork.LoadBalancingRule {
+				return append(append([]*armnetwork.LoadBalancingRule{}, tt.extraRules...), items...)
+			}
+			oldAPIRule := &armnetwork.LoadBalancingRule{
+				ID: new("rule1"),
+				Properties: &armnetwork.LoadBalancingRulePropertiesFormat{
+					FrontendIPConfiguration: &armnetwork.SubResource{
+						ID: new(tt.internalLBName + "/frontendIPConfigurations/internal-lb-ip-v4"),
+					},
+				},
+			}
+			temporaryFIP := &armnetwork.FrontendIPConfiguration{
+				Properties: &armnetwork.FrontendIPConfigurationPropertiesFormat{
+					PrivateIPAllocationMethod: new(armnetwork.IPAllocationMethodDynamic),
+					Subnet: &armnetwork.Subnet{
+						ID: new("subnetID"),
+					},
+				},
+				Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
+				Name:  new("1756868836-ip"),
+			}
+
 			lbs.EXPECT().Get(gomock.Any(), rgName, tt.internalLBName, nil).Return(
 				armnetwork.LoadBalancersClientGetResponse{
 					LoadBalancer: armnetwork.LoadBalancer{
 						ID:   new(tt.internalLBName),
 						Name: new(tt.internalLBName),
 						Properties: &armnetwork.LoadBalancerPropertiesFormat{
-							FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
-								{
-									Name:  new("internal-lb-ip-v4"),
-									Zones: []*string{},
-								},
-							},
-							LoadBalancingRules: []*armnetwork.LoadBalancingRule{
-								{
-									ID: new("rule1"),
-								},
-							},
+							FrontendIPConfigurations: frontends(&armnetwork.FrontendIPConfiguration{
+								Name:  new("internal-lb-ip-v4"),
+								Zones: []*string{},
+							}),
+							LoadBalancingRules: rules(oldAPIRule),
 						},
 					},
 				}, nil,
@@ -405,28 +480,12 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 					Name: new(tt.internalLBName),
 					ID:   new(tt.internalLBName),
 					Properties: &armnetwork.LoadBalancerPropertiesFormat{
-						FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
-							{
-								Name:  new("internal-lb-ip-v4"),
-								Zones: []*string{},
-							},
-							{
-								Properties: &armnetwork.FrontendIPConfigurationPropertiesFormat{
-									PrivateIPAllocationMethod: new(armnetwork.IPAllocationMethodDynamic),
-									Subnet: &armnetwork.Subnet{
-										ID: new("subnetID"),
-									},
-								},
-								Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-								Name:  new("1756868836-ip"),
-							},
-						},
+						FrontendIPConfigurations: append(frontends(&armnetwork.FrontendIPConfiguration{
+							Name:  new("internal-lb-ip-v4"),
+							Zones: []*string{},
+						}), temporaryFIP),
 						// when the bogus FIP is created, existing rules are maintained
-						LoadBalancingRules: []*armnetwork.LoadBalancingRule{
-							{
-								ID: new("rule1"),
-							},
-						},
+						LoadBalancingRules: rules(oldAPIRule),
 					},
 				}, nil).Return(nil)
 
@@ -435,19 +494,9 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 					Name: new(tt.internalLBName),
 					ID:   new(tt.internalLBName),
 					Properties: &armnetwork.LoadBalancerPropertiesFormat{
-						FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
-							{
-								Properties: &armnetwork.FrontendIPConfigurationPropertiesFormat{
-									PrivateIPAllocationMethod: new(armnetwork.IPAllocationMethodDynamic),
-									Subnet: &armnetwork.Subnet{
-										ID: new("subnetID"),
-									},
-								},
-								Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-								Name:  new("1756868836-ip"),
-							},
-						},
-						LoadBalancingRules: []*armnetwork.LoadBalancingRule{},
+						// only the old API frontend IP and its rules are removed
+						FrontendIPConfigurations: append(frontends(), temporaryFIP),
+						LoadBalancingRules:       rules(),
 					},
 				}, nil).Return(nil).After(bogusFIPCreation)
 
@@ -509,20 +558,8 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				ID:   new(tt.internalLBName),
 				Name: new(tt.internalLBName),
 				Properties: &armnetwork.LoadBalancerPropertiesFormat{
-					FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
-						{
-							Properties: &armnetwork.FrontendIPConfigurationPropertiesFormat{
-								PrivateIPAllocationMethod: new(armnetwork.IPAllocationMethodDynamic),
-								Subnet: &armnetwork.Subnet{
-									ID: new("subnetID"),
-								},
-							},
-							Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-							Name:  new("1756868836-ip"),
-						},
-						goodFIP,
-					},
-					LoadBalancingRules: goodRules,
+					FrontendIPConfigurations: append(frontends(), temporaryFIP, goodFIP),
+					LoadBalancingRules:       rules(goodRules...),
 				},
 			}, nil).Return(nil).After(ruleDeletion)
 
@@ -540,10 +577,9 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				ID:   new(tt.internalLBName),
 				Name: new(tt.internalLBName),
 				Properties: &armnetwork.LoadBalancerPropertiesFormat{
-					FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
-						goodFIP,
-					},
-					LoadBalancingRules: goodRules,
+					// the API frontend IP is kept first, for FixSSH
+					FrontendIPConfigurations: frontends(goodFIP),
+					LoadBalancingRules:       rules(goodRules...),
 				},
 			}, nil).Return(nil).After(newRulesCreation)
 

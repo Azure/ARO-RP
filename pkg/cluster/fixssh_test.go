@@ -679,3 +679,33 @@ func TestFixSSH(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateLBUsesAPIFrontendIPConfiguration(t *testing.T) {
+	lbID := "lbID"
+	lb := &armnetwork.LoadBalancer{
+		ID: new(lbID),
+		Properties: &armnetwork.LoadBalancerPropertiesFormat{
+			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/a0123456789abcdef"),
+					Name: new("a0123456789abcdef"),
+				},
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
+				},
+			},
+		},
+	}
+
+	_, log := testlog.LogForTesting(t)
+	if !updateLB(log, lb, "lb") {
+		t.Fatal("expected load balancer to be changed")
+	}
+
+	for _, r := range lb.Properties.LoadBalancingRules {
+		if got, want := *r.Properties.FrontendIPConfiguration.ID, lbID+"/frontendIPConfigurations/"+ipc; got != want {
+			t.Errorf("rule %s: got frontend IP configuration %q, want %q", *r.Name, got, want)
+		}
+	}
+}

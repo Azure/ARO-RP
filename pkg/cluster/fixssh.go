@@ -250,7 +250,7 @@ loadBalancingRules:
 		lb.Properties.LoadBalancingRules = append(lb.Properties.LoadBalancingRules, &armnetwork_sdk.LoadBalancingRule{
 			Properties: &armnetwork_sdk.LoadBalancingRulePropertiesFormat{
 				FrontendIPConfiguration: &armnetwork_sdk.SubResource{
-					ID: lb.Properties.FrontendIPConfigurations[0].ID,
+					ID: apiFrontendIPConfigurationID(lb),
 				},
 				BackendAddressPool: &armnetwork_sdk.SubResource{
 					ID: new(fmt.Sprintf("%s/backendAddressPools/ssh-%d", *lb.ID, i)),
@@ -316,4 +316,16 @@ func deleteOrphanedNIC(ctx context.Context, log *logrus.Entry, interfacesClient 
 	}
 
 	return nil
+}
+
+// apiFrontendIPConfigurationID returns the ID of the API server's internal
+// frontend IP configuration, falling back to the first frontend IP
+// configuration if none has the expected name.
+func apiFrontendIPConfigurationID(lb *armnetwork_sdk.LoadBalancer) *string {
+	for _, c := range lb.Properties.FrontendIPConfigurations {
+		if c.Name != nil && strings.EqualFold(*c.Name, internalLBFrontendIPName) {
+			return c.ID
+		}
+	}
+	return lb.Properties.FrontendIPConfigurations[0].ID
 }

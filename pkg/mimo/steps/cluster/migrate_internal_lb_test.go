@@ -143,6 +143,11 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 							LoadBalancingRules: []*armnetwork.LoadBalancingRule{
 								{
 									ID: new("rule1"),
+									Properties: &armnetwork.LoadBalancingRulePropertiesFormat{
+										FrontendIPConfiguration: &armnetwork.SubResource{
+											ID: new(tt.internalLBName + "/frontendIPConfigurations/internal-lb-ip-v4"),
+										},
+									},
 								},
 							},
 						},
@@ -211,6 +216,11 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 						LoadBalancingRules: []*armnetwork.LoadBalancingRule{
 							{
 								ID: new("rule1"),
+								Properties: &armnetwork.LoadBalancingRulePropertiesFormat{
+									FrontendIPConfiguration: &armnetwork.SubResource{
+										ID: new(tt.internalLBName + "/frontendIPConfigurations/internal-lb-ip-v4"),
+									},
+								},
 							},
 						},
 					},
