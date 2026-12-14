@@ -12,12 +12,14 @@ import (
 	"go.uber.org/mock/gomock"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	mgmtstorage "github.com/Azure/azure-sdk-for-go/services/storage/mgmt/2021-09-01/storage"
 	"github.com/Azure/go-autorest/autorest"
 
+	configv1 "github.com/openshift/api/config/v1"
 	imageregistryv1 "github.com/openshift/api/imageregistry/v1"
 
 	"github.com/Azure/ARO-RP/pkg/api"
@@ -104,20 +106,52 @@ func getValidSubnet(resourceId string) *armnetwork.Subnet {
 	return s
 }
 
-func TestReconcileWorkloadIdentitySkip(t *testing.T) {
+func newAuthenticationConfig(issuer string) *configv1.Authentication {
+	return &configv1.Authentication{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "cluster",
+		},
+		Spec: configv1.AuthenticationSpec{
+			ServiceAccountIssuer: issuer,
+		},
+	}
+}
+
+func TestReconcileCSPCluster(t *testing.T) {
 	_, log := testlog.LogForTesting(t)
 
 	instance := getValidClusterInstance(true)
 	instance.ObjectMeta = metav1.ObjectMeta{Name: arov1alpha1.SingletonClusterName}
+	instance.Spec.AZEnvironment = "unsupported-test-cloud"
 
-	clientFake := testclienthelper.NewAROFakeClientBuilder(instance).Build()
+	auth := newAuthenticationConfig(defaultServiceAccountIssuer)
+	clientFake := testclienthelper.NewAROFakeClientBuilder(instance, auth).Build()
 
 	r := &Reconciler{
 		log:    log,
 		client: clientFake,
 	}
 
-	t.Setenv("AZURE_FEDERATED_TOKEN_FILE", "/var/run/secrets/openshift/serviceaccount/token")
+	_, err := r.Reconcile(context.Background(), reconcile.Request{})
+	const wantErr = `cloud environment "unsupported-test-cloud" is unsupported by ARO`
+	if err == nil || err.Error() != wantErr {
+		t.Fatalf("expected %q, got %v", wantErr, err)
+	}
+}
+
+func TestReconcileWorkloadIdentitySkip(t *testing.T) {
+	_, log := testlog.LogForTesting(t)
+
+	instance := getValidClusterInstance(true)
+	instance.ObjectMeta = metav1.ObjectMeta{Name: arov1alpha1.SingletonClusterName}
+
+	auth := newAuthenticationConfig("https://oidc.example.com/tenant-id")
+	clientFake := testclienthelper.NewAROFakeClientBuilder(instance, auth).Build()
+
+	r := &Reconciler{
+		log:    log,
+		client: clientFake,
+	}
 
 	result, err := r.Reconcile(context.Background(), reconcile.Request{})
 	if err != nil {

@@ -5,7 +5,6 @@ package storageaccounts
 
 import (
 	"context"
-	"os"
 
 	"github.com/sirupsen/logrus"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/go-autorest/autorest/azure"
 
+	configv1 "github.com/openshift/api/config/v1"
 	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
 
 	"github.com/Azure/ARO-RP/pkg/operator"
@@ -36,6 +36,8 @@ import (
 
 const (
 	ControllerName = "StorageAccounts"
+
+	defaultServiceAccountIssuer = "https://kubernetes.default.svc"
 )
 
 // Reconciler is the controller struct
@@ -79,7 +81,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.
 		return reconcile.Result{}, nil
 	}
 
-	if os.Getenv("AZURE_FEDERATED_TOKEN_FILE") != "" {
+	authConfig := &configv1.Authentication{}
+	err = r.client.Get(ctx, types.NamespacedName{Name: "cluster"}, authConfig)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+
+	if authConfig.Spec.ServiceAccountIssuer != "" && authConfig.Spec.ServiceAccountIssuer != defaultServiceAccountIssuer {
 		r.log.Debug("controller is disabled for workload identity clusters")
 		return reconcile.Result{}, nil
 	}
