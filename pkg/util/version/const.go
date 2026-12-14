@@ -46,6 +46,9 @@ var DefaultInstallStream = Stream{
 	PullSpec: "quay.io/openshift-release-dev/ocp-release@sha256:b22ce11f13d440f5fa9784ab20ee56e3122c9f1f7cf01e6b2281523543c25302",
 }
 
+// DefaultInstallerPullSpec contains the location of the installer image for local dev
+var DefaultInstallerPullSpec = "arointsvc.azurecr.io/aro-installer:release-4.21@sha256:c35eedecdd94c89cb7a2058867fec7b7c17921402f6eaf3fccd0d8e11dd37af5"
+
 // FluentbitImage contains the location of the Fluentbit container image
 func FluentbitImage(acrDomain string) string {
 	// https://github.com/microsoft/azurelinux/releases
