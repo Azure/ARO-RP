@@ -47,7 +47,7 @@ var DefaultInstallStream = Stream{
 }
 
 // DefaultInstallerPullSpec contains the location of the installer image for local dev
-var DefaultInstallerPullSpec = "arointsvc.azurecr.io/aro-installer@sha256:c35eedecdd94c89cb7a2058867fec7b7c17921402f6eaf3fccd0d8e11dd37af5"
+var DefaultInstallerPullSpec = "arointsvc.azurecr.io/aro-installer:release-4.21@sha256:c35eedecdd94c89cb7a2058867fec7b7c17921402f6eaf3fccd0d8e11dd37af5"
 
 // FluentbitImage contains the location of the Fluentbit container image
 func FluentbitImage(acrDomain string) string {
