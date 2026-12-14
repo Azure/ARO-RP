@@ -1344,7 +1344,7 @@ func (c *Cluster) ensureDefaultVersionInCosmosdb(ctx context.Context) error {
 			OpenShiftPullspec: defaultVersion.PullSpec,
 			// HACK: we hardcode this to the latest installer image in arointsvc
 			// if it is not overridden with ARO_HIVE_DEFAULT_INSTALLER_PULLSPEC or LiveConfig
-			InstallerPullspec: "arointsvc.azurecr.io/aro-installer@sha256:c35eedecdd94c89cb7a2058867fec7b7c17921402f6eaf3fccd0d8e11dd37af5",
+			InstallerPullspec: version.DefaultInstallerPullSpec,
 			Enabled:           true,
 		},
 	})
