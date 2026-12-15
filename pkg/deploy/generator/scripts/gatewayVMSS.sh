@@ -157,7 +157,8 @@ main() {
 [OUTPUT]
 	Name forward
 	Match *
-	Port 29230"
+	Port 29230
+	Retain_Metadata_In_Forward_Mode false"
 
     # shellcheck disable=SC2034
     local -r aro_gateway_conf_file="ACR_RESOURCE_ID='$ACRRESOURCEID'

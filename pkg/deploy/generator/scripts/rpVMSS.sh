@@ -145,7 +145,8 @@ main() {
 [OUTPUT]
 	Name forward
 	Match *
-	Port 29230"
+	Port 29230
+	Retain_Metadata_In_Forward_Mode false"
 
     # values are references to variables, they should not be dereferenced here
     # shellcheck disable=SC2034
