@@ -103,7 +103,6 @@ func getValidSubnet(resourceId string) *armnetwork.Subnet {
 	return s
 }
 
-
 func TestReconcileManager(t *testing.T) {
 	_, log := testlog.LogForTesting(t)
 
