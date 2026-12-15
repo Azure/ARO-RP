@@ -118,30 +118,17 @@ func mirror(ctx context.Context, _log *logrus.Entry) error {
 	var imageMirroringSummary []string
 
 	for _, ref := range []string{
-		// https://hub.docker.com/_/fedora
-		"registry.fedoraproject.org/fedora:42",
-
 		// https://mcr.microsoft.com/en-us/product/azure-cli/about
 		"mcr.microsoft.com/azure-cli:azurelinux3.0",
 
-		// https://catalog.redhat.com/software/containers/rhel8/support-tools/5ba3eaf9bed8bd6ee819b78b
 		// https://catalog.redhat.com/software/containers/rhel9/support-tools/615be213075b022acc111bf9
-		"registry.redhat.io/rhel8/support-tools:latest",
 		"registry.redhat.io/rhel9/support-tools:latest",
 
 		// https://catalog.redhat.com/software/containers/openshift4/ose-cli-rhel9/6528096620ebdcf82af4cbf9
-		"registry.redhat.io/openshift4/ose-cli-rhel9:v4.16",
-		"registry.redhat.io/openshift4/ose-cli-rhel9:v4.17",
 		"registry.redhat.io/openshift4/ose-cli-rhel9:latest",
 
 		// https://catalog.redhat.com/software/containers/ubi9/ubi-minimal/615bd9b4075b022acc111bf5
 		"registry.access.redhat.com/ubi9/ubi-minimal:latest",
-
-		// https://catalog.redhat.com/software/containers/ubi9/ubi-micro/615bd9b4075b022acc111bf5
-		"registry.access.redhat.com/ubi9/ubi-micro:latest",
-
-		// https://catalog.redhat.com/software/containers/ubi9/toolbox/615bd9b4075b022acc111bf5
-		"registry.access.redhat.com/ubi9/toolbox:latest",
 
 		// https://catalog.redhat.com/software/containers/ubi9/nodejs-22/
 		"registry.access.redhat.com/ubi9/nodejs-22:latest",
@@ -153,9 +140,9 @@ func mirror(ctx context.Context, _log *logrus.Entry) error {
 		// https://registry.redhat.io/openshift4/ose-must-gather (standard OpenShift must-gather)
 		"registry.redhat.io/openshift4/ose-must-gather:latest",
 
-		// OpenShift Automated Release Tooling partner images
-		// These images are re-tagged versions of the images that OpenShift uses to build internally, mirrored for use in building ARO-RP in CI and ev2
-		"quay.io/openshift-release-dev/golang-builder--partner-share:rhel-9-golang-1.25-openshift-4.21",
+		// OpenShift Automated Release Tooling partner images These images are
+		// re-tagged versions of the images that OpenShift uses to build
+		// internally, mirrored for use in building ARO-RP in CI
 		"quay.io/openshift-release-dev/golang-builder--partner-share:rhel-9-golang-1.26-openshift-4.23",
 	} {
 		l := mirrorLog.WithField("payload", ref)
