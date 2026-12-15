@@ -66,7 +66,11 @@ var _ = Describe("ARO Cluster", Label(install), func() {
 		// Ensure that the default flags are all set and the correct value.
 		// Don't worry about additional flags as those can get set in various
 		// tests and can depend on order.
-		for k, v := range operator.DefaultOperatorFlags() {
+		expectedFlags := operator.DefaultOperatorFlags()
+		if isMiwi {
+			expectedFlags[operator.StorageAccountsEnabled] = operator.FlagFalse
+		}
+		for k, v := range expectedFlags {
 			Expect(co.Spec.OperatorFlags).To(HaveKeyWithValue(k, v))
 		}
 

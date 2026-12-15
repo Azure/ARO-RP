@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,6 +26,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
+	mgmtstorage "github.com/Azure/azure-sdk-for-go/services/storage/mgmt/2021-09-01/storage"
 	"github.com/Azure/go-autorest/autorest/azure"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -42,6 +44,7 @@ import (
 	"github.com/Azure/ARO-RP/pkg/operator/controllers/monitoring"
 	subnetController "github.com/Azure/ARO-RP/pkg/operator/controllers/subnets"
 	"github.com/Azure/ARO-RP/pkg/util/conditions"
+	"github.com/Azure/ARO-RP/pkg/util/stringutils"
 	utilversion "github.com/Azure/ARO-RP/pkg/util/version"
 )
 
@@ -1112,30 +1115,145 @@ var _ = Describe("ARO Operator - Control Plane MachineSets", func() {
 })
 
 var _ = Describe("ARO Operator - Storage Accounts", func() {
-	It("must have the StorageAccounts controller disabled on MIWI clusters", func(ctx context.Context) {
+	It("must not reconcile storage account service endpoints on MIWI clusters", func(ctx context.Context) {
 		if !isMiwi {
 			Skip("This test is only relevant for workload identity clusters")
 		}
 
-		By("getting the ARO cluster resource")
-		co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+		By("verifying that the StorageAccounts controller is disabled")
+		cluster, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cluster.Spec.OperatorFlags[operator.StorageAccountsEnabled]).To(Equal(operator.FlagFalse))
+
+		By("getting the cluster subnets")
+		oc, err := clients.OpenshiftClusters.Get(ctx, vnetResourceGroup, clusterName, nil)
+		Expect(err).NotTo(HaveOccurred())
+		ocpSubnets := clusterSubnets(oc.OpenShiftCluster)
+		Expect(ocpSubnets).NotTo(BeEmpty())
+
+		testSubnetID := ocpSubnets[0]
+		vnetID, subnetName, err := apisubnet.Split(testSubnetID)
+		Expect(err).NotTo(HaveOccurred())
+		vnetR, err := azure.ParseResourceID(vnetID)
 		Expect(err).NotTo(HaveOccurred())
 
-		By("verifying that the StorageAccounts controller is disabled")
-		Expect(co.Spec.OperatorFlags[operator.StorageAccountsEnabled]).To(Equal(operator.FlagFalse))
-	})
+		By("ensuring the test subnet has a Microsoft.Storage service endpoint")
+		resp, err := clients.Subnet.Get(ctx, vnetResourceGroup, vnetR.ResourceName, subnetName, nil)
+		Expect(err).NotTo(HaveOccurred())
+		subnet := resp.Subnet
 
-	It("must have the StorageAccounts controller enabled on non-MIWI clusters", func(ctx context.Context) {
-		if isMiwi {
-			Skip("This test is only relevant for non-workload identity clusters")
+		addedServiceEndpoint := false
+		hasStorageEndpoint := false
+		if subnet.Properties != nil && subnet.Properties.ServiceEndpoints != nil {
+			for _, se := range subnet.Properties.ServiceEndpoints {
+				if se.Service != nil && *se.Service == "Microsoft.Storage" {
+					hasStorageEndpoint = true
+					break
+				}
+			}
 		}
 
-		By("getting the ARO cluster resource")
-		co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+		if !hasStorageEndpoint {
+			if subnet.Properties == nil {
+				subnet.Properties = &armnetwork.SubnetPropertiesFormat{}
+			}
+			if subnet.Properties.ServiceEndpoints == nil {
+				subnet.Properties.ServiceEndpoints = []*armnetwork.ServiceEndpointPropertiesFormat{}
+			}
+			subnet.Properties.ServiceEndpoints = append(subnet.Properties.ServiceEndpoints, &armnetwork.ServiceEndpointPropertiesFormat{
+				Service:   new("Microsoft.Storage"),
+				Locations: []*string{new("*")},
+			})
+			err = clients.Subnet.CreateOrUpdateAndWait(ctx, vnetResourceGroup, vnetR.ResourceName, subnetName, subnet, nil)
+			Expect(err).NotTo(HaveOccurred())
+			addedServiceEndpoint = true
+		}
+
+		DeferCleanup(func(ctx context.Context) {
+			if !addedServiceEndpoint {
+				return
+			}
+			By("removing the Microsoft.Storage service endpoint added during the test")
+			resp, err := clients.Subnet.Get(ctx, vnetResourceGroup, vnetR.ResourceName, subnetName, nil)
+			if err != nil {
+				log.Warnf("failed to get subnet for cleanup: %v", err)
+				return
+			}
+			s := resp.Subnet
+			if s.Properties != nil {
+				filtered := []*armnetwork.ServiceEndpointPropertiesFormat{}
+				for _, se := range s.Properties.ServiceEndpoints {
+					if se.Service == nil || *se.Service != "Microsoft.Storage" {
+						filtered = append(filtered, se)
+					}
+				}
+				s.Properties.ServiceEndpoints = filtered
+			}
+			err = clients.Subnet.CreateOrUpdateAndWait(ctx, vnetResourceGroup, vnetR.ResourceName, subnetName, s, nil)
+			if err != nil {
+				log.Warnf("failed to remove service endpoint during cleanup: %v", err)
+			}
+		})
+
+		By("recording the current storage account vnet rules")
+		rgName := stringutils.LastTokenByte(cluster.Spec.ClusterResourceGroupID, '/')
+		storageAccountName := "cluster" + cluster.Spec.StorageSuffix
+
+		snapshotVNetRules := func(ctx context.Context) []string {
+			account, err := clients.Storage.GetProperties(ctx, rgName, storageAccountName, "")
+			Expect(err).NotTo(HaveOccurred())
+
+			rules := []string{}
+			if account.AccountProperties != nil && account.NetworkRuleSet != nil && account.NetworkRuleSet.VirtualNetworkRules != nil {
+				for _, rule := range *account.NetworkRuleSet.VirtualNetworkRules {
+					if rule.Action == mgmtstorage.ActionAllow && rule.VirtualNetworkResourceID != nil {
+						rules = append(rules, strings.ToLower(*rule.VirtualNetworkResourceID))
+					}
+				}
+			}
+			sort.Strings(rules)
+			return rules
+		}
+
+		originalRules := snapshotVNetRules(ctx)
+
+		By("triggering a reconcile by updating an unrelated operator flag on the ARO Cluster CR")
+		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if co.Spec.OperatorFlags[operator.CheckerEnabled] == operator.FlagTrue {
+				co.Spec.OperatorFlags[operator.CheckerEnabled] = operator.FlagFalse
+			} else {
+				co.Spec.OperatorFlags[operator.CheckerEnabled] = operator.FlagTrue
+			}
+			_, err = clients.AROClusters.AroV1alpha1().Clusters().Update(ctx, co, metav1.UpdateOptions{})
+			return err
+		})
 		Expect(err).NotTo(HaveOccurred())
 
-		By("verifying that the StorageAccounts controller is enabled")
-		Expect(co.Spec.OperatorFlags[operator.StorageAccountsEnabled]).To(Equal(operator.FlagTrue))
+		DeferCleanup(func(ctx context.Context) {
+			By("restoring the checker flag to its default value")
+			err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+				if err != nil {
+					return err
+				}
+				co.Spec.OperatorFlags[operator.CheckerEnabled] = operator.FlagTrue
+				_, err = clients.AROClusters.AroV1alpha1().Clusters().Update(ctx, co, metav1.UpdateOptions{})
+				return err
+			})
+			if err != nil {
+				log.Warnf("failed to restore checker flag: %v", err)
+			}
+		})
+
+		By("verifying the storage account vnet rules are not modified by the controller")
+		Consistently(func(g Gomega, ctx context.Context) {
+			currentRules := snapshotVNetRules(ctx)
+			g.Expect(currentRules).To(Equal(originalRules))
+		}).WithContext(ctx).WithTimeout(1 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 	})
 })
 
