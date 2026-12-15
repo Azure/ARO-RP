@@ -1111,6 +1111,34 @@ var _ = Describe("ARO Operator - Control Plane MachineSets", func() {
 	})
 })
 
+var _ = Describe("ARO Operator - Storage Accounts", func() {
+	It("must have the StorageAccounts controller disabled on MIWI clusters", func(ctx context.Context) {
+		if !isMiwi {
+			Skip("This test is only relevant for workload identity clusters")
+		}
+
+		By("getting the ARO cluster resource")
+		co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("verifying that the StorageAccounts controller is disabled")
+		Expect(co.Spec.OperatorFlags[operator.StorageAccountsEnabled]).To(Equal(operator.FlagFalse))
+	})
+
+	It("must have the StorageAccounts controller enabled on non-MIWI clusters", func(ctx context.Context) {
+		if isMiwi {
+			Skip("This test is only relevant for non-workload identity clusters")
+		}
+
+		By("getting the ARO cluster resource")
+		co, err := clients.AROClusters.AroV1alpha1().Clusters().Get(ctx, "cluster", metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("verifying that the StorageAccounts controller is enabled")
+		Expect(co.Spec.OperatorFlags[operator.StorageAccountsEnabled]).To(Equal(operator.FlagTrue))
+	})
+})
+
 var _ = Describe("ARO Operator - etchosts", func() {
 	const (
 		etchostsEnabled     = operator.EtcHostsEnabled
