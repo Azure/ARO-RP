@@ -424,6 +424,7 @@ func TestOpenShiftClusterStaticValidateNetworkProfile(t *testing.T) {
 			modify: func(oc *OpenShiftCluster) {
 				oc.Properties.NetworkProfile.SoftwareDefinedNetwork = SoftwareDefinedNetworkOpenShiftSDN
 			},
+			wantErr: "400: InvalidParameter: properties.networkProfile: OpenShiftSDN networking is not supported at install time.",
 		},
 	}
 
