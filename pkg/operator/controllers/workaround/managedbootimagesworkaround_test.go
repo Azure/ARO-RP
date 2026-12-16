@@ -96,23 +96,26 @@ func TestManagedBootImagesWorkaround(t *testing.T) {
 		expectedErr        error
 	}{
 		{
-			desc:               "absent flag is enabled and opts in on a stable 4.21 cluster",
-			clusterFlags:       map[string]string{},
-			clusterVersion:     version.NewVersion(4, 21, 22),
-			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration()},
-			expectedIsRequired: true,
-			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)},
+			desc:           "absent flag disables workaround and leaves MachineConfiguration unchanged",
+			clusterFlags:   map[string]string{},
+			clusterVersion: version.NewVersion(4, 21, 22),
+			objects:        []client.Object{completedClusterVersion("4.21.22"), machineConfiguration()},
 		},
 		{
-			desc: "explicitly disabled, existing opt-out is left alone",
+			desc: "explicitly disabled flag leaves MachineConfiguration unchanged",
 			clusterFlags: map[string]string{
 				operator.ManagedBootImagesWorkaroundEnabled: operator.FlagFalse,
 			},
 			clusterVersion: version.NewVersion(4, 21, 22),
-			objects: []client.Object{
-				machineConfiguration(workerMachineSetManager(operatorv1.None)),
-			},
-			expectedManagers: []operatorv1.MachineManager{workerMachineSetManager(operatorv1.None)},
+			objects:        []client.Object{completedClusterVersion("4.21.22"), machineConfiguration()},
+		},
+		{
+			desc:               "explicitly enabled flag opts in on a stable 4.21 cluster",
+			clusterFlags:       enabled,
+			clusterVersion:     version.NewVersion(4, 21, 22),
+			objects:            []client.Object{completedClusterVersion("4.21.22"), machineConfiguration()},
+			expectedIsRequired: true,
+			expectedManagers:   []operatorv1.MachineManager{workerMachineSetManager(operatorv1.All)},
 		},
 		{
 			desc:           "not required before 4.21",

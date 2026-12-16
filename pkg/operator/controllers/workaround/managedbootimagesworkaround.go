@@ -60,7 +60,7 @@ func (w *managedBootImagesWorkaround) Name() string {
 // which is worker boot image updates enabled, so nothing needs to be written.
 // It is also not applied while the cluster is upgrading.
 func (w *managedBootImagesWorkaround) IsRequired(ctx context.Context, clusterVersion version.Version, cluster *arov1alpha1.Cluster) (bool, error) {
-	if !managedBootImagesEnabled(cluster.Spec.OperatorFlags) {
+	if !cluster.Spec.OperatorFlags.GetSimpleBoolean(operator.ManagedBootImagesWorkaroundEnabled) {
 		return false, nil
 	}
 
@@ -75,19 +75,6 @@ func (w *managedBootImagesWorkaround) IsRequired(ctx context.Context, clusterVer
 	}
 
 	return !version.IsClusterUpgrading(cv), nil
-}
-
-// managedBootImagesEnabled reports whether the workaround is enabled. Unlike most
-// operator flags, an absent flag means enabled: existing clusters keep their
-// persisted operator flags and never receive new defaults, so treating a missing
-// key as false would leave the repair off on exactly the clusters that need it.
-// Only an explicit value can turn it off.
-func managedBootImagesEnabled(flags arov1alpha1.OperatorFlags) bool {
-	if _, ok := flags[operator.ManagedBootImagesWorkaroundEnabled]; !ok {
-		return true
-	}
-
-	return flags.GetSimpleBoolean(operator.ManagedBootImagesWorkaroundEnabled)
 }
 
 // Ensure implements [Workaround]. It appends a worker MachineSet manager with
