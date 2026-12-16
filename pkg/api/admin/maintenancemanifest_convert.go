@@ -4,10 +4,19 @@ package admin
 // Licensed under the Apache License 2.0.
 
 import (
+	"time"
+
 	"github.com/Azure/ARO-RP/pkg/api"
 )
 
 type maintenanceManifestConverter struct{}
+
+func epochToRFC3339(epoch int64) string {
+	if epoch == 0 {
+		return ""
+	}
+	return time.Unix(epoch, 0).UTC().Format(time.RFC3339)
+}
 
 func (m maintenanceManifestConverter) ToExternal(d *api.MaintenanceManifestDocument, clusterNamespaced bool) any {
 	clusterResourceID := ""
@@ -26,8 +35,10 @@ func (m maintenanceManifestConverter) ToExternal(d *api.MaintenanceManifestDocum
 		CreatedBySchedule: MIMOScheduleID(d.MaintenanceManifest.CreatedBySchedule),
 		Priority:          d.MaintenanceManifest.Priority,
 
-		RunAfter:  d.MaintenanceManifest.RunAfter,
-		RunBefore: d.MaintenanceManifest.RunBefore,
+		RunAfter:      d.MaintenanceManifest.RunAfter,
+		RunAfterTime:  epochToRFC3339(d.MaintenanceManifest.RunAfter),
+		RunBefore:     d.MaintenanceManifest.RunBefore,
+		RunBeforeTime: epochToRFC3339(d.MaintenanceManifest.RunBefore),
 	}
 }
 

@@ -58,8 +58,12 @@ type MaintenanceManifest struct {
 
 	// RunAfter defines the earliest that this manifest should start running
 	RunAfter int64 `json:"runAfter,omitempty"`
+	// RunAfterTime is RunAfter as an ISO 8601 UTC string
+	RunAfterTime string `json:"runAfterTime,omitempty"`
 	// RunBefore defines the latest that this manifest should start running
 	RunBefore int64 `json:"runBefore,omitempty"`
+	// RunBeforeTime is RunBefore as an ISO 8601 UTC string
+	RunBeforeTime string `json:"runBeforeTime,omitempty"`
 }
 
 // MaintenanceManifestList represents a list of MaintenanceManifests.
