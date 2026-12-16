@@ -1254,6 +1254,19 @@ var _ = Describe("ARO Operator - Storage Accounts", func() {
 			currentRules := snapshotVNetRules(ctx)
 			g.Expect(currentRules).To(Equal(originalRules))
 		}).WithContext(ctx).WithTimeout(1 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+
+		By("verifying no storage account reconciliation errors appear in operator logs")
+		pods := ListK8sObjectWithRetry(ctx, clients.Kubernetes.CoreV1().Pods(aroOperatorNamespace).List, metav1.ListOptions{})
+		for _, pod := range pods.Items {
+			body, err := clients.Kubernetes.CoreV1().Pods(aroOperatorNamespace).GetLogs(pod.Name, &corev1.PodLogOptions{SinceSeconds: new(int64(120))}).DoRaw(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			for _, line := range strings.Split(string(body), "\n") {
+				if strings.Contains(strings.ToLower(line), "storageaccounts") {
+					Expect(line).NotTo(ContainSubstring("level=error"))
+				}
+			}
+		}
 	})
 })
 
