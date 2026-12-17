@@ -254,8 +254,7 @@ func MigrateInternalLoadBalancerZones(
 	// STEP FIVE: remove bogus frontend IP to clean up, along with any left
 	// behind by an earlier attempt
 	log.Info("cleaning up temporary frontend IP")
-	// keep the API frontend IP first, since FixSSH has historically used the
-	// first frontend IP configuration for the SSH rules
+	// keep the API frontend IP first to preserve the established frontend ordering
 	lb.Properties.FrontendIPConfigurations = append(
 		[]*armnetwork_sdk.FrontendIPConfiguration{newFrontendIP},
 		withoutTemporaryFrontendIPConfigurations(withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, internalLBFrontendIPName))...,
