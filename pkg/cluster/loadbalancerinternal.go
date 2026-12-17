@@ -257,7 +257,7 @@ func MigrateInternalLoadBalancerZones(
 	// keep the API frontend IP first to preserve the established frontend ordering
 	lb.Properties.FrontendIPConfigurations = append(
 		[]*armnetwork_sdk.FrontendIPConfiguration{newFrontendIP},
-		withoutTemporaryFrontendIPConfigurations(withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, internalLBFrontendIPName))...,
+		withoutTemporaryFrontendIPConfigurations(lb.Properties, withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, internalLBFrontendIPName))...,
 	)
 	err = arm.Retryable(ctx, func() error {
 		return armLoadBalancersClient.CreateOrUpdateAndWait(ctx, resourceGroupName, lbName, *lb, nil)
@@ -294,16 +294,54 @@ func withoutFrontendIPConfiguration(configs []*armnetwork_sdk.FrontendIPConfigur
 }
 
 // withoutTemporaryFrontendIPConfigurations returns the frontend IP
-// configurations other than the migration's temporary ones.
-func withoutTemporaryFrontendIPConfigurations(configs []*armnetwork_sdk.FrontendIPConfiguration) []*armnetwork_sdk.FrontendIPConfiguration {
+// configurations other than the migration's temporary ones. The migration
+// never adds rules to its temporary frontend IPs, so a frontend IP with a
+// matching name that a rule in props still references is kept.
+func withoutTemporaryFrontendIPConfigurations(props *armnetwork_sdk.LoadBalancerPropertiesFormat, configs []*armnetwork_sdk.FrontendIPConfiguration) []*armnetwork_sdk.FrontendIPConfiguration {
+	referenced := referencedFrontendIPConfigurationNames(props)
 	result := []*armnetwork_sdk.FrontendIPConfiguration{}
 	for _, c := range configs {
-		if c.Name != nil && temporaryFIPNameRegexp.MatchString(*c.Name) {
+		if c.Name != nil && temporaryFIPNameRegexp.MatchString(*c.Name) && !referenced[strings.ToLower(*c.Name)] {
 			continue
 		}
 		result = append(result, c)
 	}
 	return result
+}
+
+// referencedFrontendIPConfigurationNames returns the lower-cased names of the
+// frontend IP configurations referenced by the load balancer's rules.
+func referencedFrontendIPConfigurationNames(props *armnetwork_sdk.LoadBalancerPropertiesFormat) map[string]bool {
+	ids := []*armnetwork_sdk.SubResource{}
+	for _, r := range props.LoadBalancingRules {
+		if r != nil && r.Properties != nil {
+			ids = append(ids, r.Properties.FrontendIPConfiguration)
+		}
+	}
+	for _, r := range props.InboundNatRules {
+		if r != nil && r.Properties != nil {
+			ids = append(ids, r.Properties.FrontendIPConfiguration)
+		}
+	}
+	for _, p := range props.InboundNatPools {
+		if p != nil && p.Properties != nil {
+			ids = append(ids, p.Properties.FrontendIPConfiguration)
+		}
+	}
+	for _, r := range props.OutboundRules {
+		if r != nil && r.Properties != nil {
+			ids = append(ids, r.Properties.FrontendIPConfigurations...)
+		}
+	}
+
+	names := map[string]bool{}
+	for _, id := range ids {
+		if id != nil && id.ID != nil {
+			parts := strings.Split(*id.ID, "/")
+			names[strings.ToLower(parts[len(parts)-1])] = true
+		}
+	}
+	return names
 }
 
 // withoutRulesForFrontendIPConfiguration returns the load balancing rules

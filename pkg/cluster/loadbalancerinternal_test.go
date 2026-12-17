@@ -386,7 +386,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 			},
 		},
 		{
-			name:                "performed, zonal, v2, temporary frontend IPs from earlier attempts removed",
+			name:                "performed, zonal, v2, unreferenced temporary frontend IPs from earlier attempts removed",
 			architectureVersion: api.ArchitectureVersionV2,
 			internalLBName:      infraID + "-internal",
 			backendPoolName:     infraID,
@@ -394,6 +394,20 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				{
 					ID:   new(infraID + "-internal/frontendIPConfigurations/1756868000-ip-other"),
 					Name: new("1756868000-ip-other"),
+				},
+				{
+					ID:   new(infraID + "-internal/frontendIPConfigurations/1756868100-ip"),
+					Name: new("1756868100-ip"),
+				},
+			},
+			extraRules: []*armnetwork.LoadBalancingRule{
+				{
+					Name: new("1756868100-ip-TCP-443"),
+					Properties: &armnetwork.LoadBalancingRulePropertiesFormat{
+						FrontendIPConfiguration: &armnetwork.SubResource{
+							ID: new(infraID + "-internal/frontendIPConfigurations/1756868100-ip"),
+						},
+					},
 				},
 			},
 			leftoverFrontends: []*armnetwork.FrontendIPConfiguration{
