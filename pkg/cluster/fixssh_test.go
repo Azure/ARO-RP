@@ -15,6 +15,7 @@ import (
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	mock_armnetwork "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/armnetwork"
+	utilerror "github.com/Azure/ARO-RP/test/util/error"
 	testlog "github.com/Azure/ARO-RP/test/util/log"
 )
 
@@ -31,7 +32,8 @@ func lbBefore(lbID string) armnetwork.LoadBalancer {
 		Properties: &armnetwork.LoadBalancerPropertiesFormat{
 			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 				{
-					ID: new(lbID + "/frontendIPConfigurations/" + ipc),
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
 				},
 			},
 			BackendAddressPools: []*armnetwork.BackendAddressPool{},
@@ -47,7 +49,8 @@ func lbAfter(lbID string) armnetwork.LoadBalancer {
 		Properties: &armnetwork.LoadBalancerPropertiesFormat{
 			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 				{
-					ID: new(lbID + "/frontendIPConfigurations/" + ipc),
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
 				},
 			},
 			BackendAddressPools: []*armnetwork.BackendAddressPool{
@@ -699,7 +702,11 @@ func TestUpdateLBUsesAPIFrontendIPConfiguration(t *testing.T) {
 	}
 
 	_, log := testlog.LogForTesting(t)
-	if !updateLB(log, lb, "lb") {
+	changed, err := updateLB(log, lb, "lb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
 		t.Fatal("expected load balancer to be changed")
 	}
 
@@ -707,5 +714,27 @@ func TestUpdateLBUsesAPIFrontendIPConfiguration(t *testing.T) {
 		if got, want := *r.Properties.FrontendIPConfiguration.ID, lbID+"/frontendIPConfigurations/"+ipc; got != want {
 			t.Errorf("rule %s: got frontend IP configuration %q, want %q", *r.Name, got, want)
 		}
+	}
+}
+
+func TestUpdateLBWithoutAPIFrontendIPConfiguration(t *testing.T) {
+	lbID := "lbID"
+	lb := &armnetwork.LoadBalancer{
+		ID: new(lbID),
+		Properties: &armnetwork.LoadBalancerPropertiesFormat{
+			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/a0123456789abcdef"),
+					Name: new("a0123456789abcdef"),
+				},
+			},
+		},
+	}
+
+	_, log := testlog.LogForTesting(t)
+	_, err := updateLB(log, lb, "lb")
+	utilerror.AssertErrorMessage(t, err, "internal load balancer lb has no frontend IP configuration named internal-lb-ip-v4")
+	for _, r := range lb.Properties.LoadBalancingRules {
+		t.Errorf("unexpected rule %s", *r.Name)
 	}
 }

@@ -57,7 +57,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
-					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
@@ -93,7 +93,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
-					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
@@ -185,7 +185,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				Properties: &armnetwork.PrivateLinkServiceProperties{
 					LoadBalancerFrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 						{
-							ID: new(tt.internalLBName + "/frontendIPConfigurations/1756868836-ip"),
+							ID: new(tt.internalLBName + "/frontendIPConfigurations/1756868836-temp-aro-7kvhr-ip"),
 						},
 					},
 				},
@@ -209,7 +209,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 									},
 								},
 								Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-								Name:  new("1756868836-ip"),
+								Name:  new("1756868836-temp-aro-7kvhr-ip"),
 							},
 						},
 						// when the bogus FIP is created, existing rules are maintained
@@ -240,7 +240,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 									},
 								},
 								Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-								Name:  new("1756868836-ip"),
+								Name:  new("1756868836-temp-aro-7kvhr-ip"),
 							},
 						},
 						LoadBalancingRules: []*armnetwork.LoadBalancingRule{},
@@ -314,7 +314,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 								},
 							},
 							Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-							Name:  new("1756868836-ip"),
+							Name:  new("1756868836-temp-aro-7kvhr-ip"),
 						},
 						goodFIP,
 					},

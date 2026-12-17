@@ -256,6 +256,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 		backendPoolName     string
 		extraFrontends      []*armnetwork.FrontendIPConfiguration
 		extraRules          []*armnetwork.LoadBalancingRule
+		leftoverFrontends   []*armnetwork.FrontendIPConfiguration
 		mocks               func(lbs *mock_armnetwork.MockLoadBalancersClient, sku *mock_armcompute.MockResourceSKUsClient, plses *mock_armnetwork.MockPrivateLinkServicesClient)
 		wantErr             error
 		expectedLogs        []testlog.ExpectedLogEntry
@@ -272,7 +273,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
-					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
@@ -308,7 +309,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
-					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
@@ -360,7 +361,59 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
-					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-ip) to PLS"),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("removing old frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("updating internal load balancer with zone-redundant frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("reassociating frontend IP with PLS"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("cleaning up temporary frontend IP"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("critical section complete, api-int migrated"),
+				},
+			},
+		},
+		{
+			name:                "performed, zonal, v2, temporary frontend IPs from earlier attempts removed",
+			architectureVersion: api.ArchitectureVersionV2,
+			internalLBName:      infraID + "-internal",
+			backendPoolName:     infraID,
+			extraFrontends: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(infraID + "-internal/frontendIPConfigurations/1756868000-ip-other"),
+					Name: new("1756868000-ip-other"),
+				},
+			},
+			leftoverFrontends: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(infraID + "-internal/frontendIPConfigurations/1756868000-ip"),
+					Name: new("1756868000-ip"),
+				},
+				{
+					ID:   new(infraID + "-internal/frontendIPConfigurations/1756868500-temp-aro-7kvhr-ip"),
+					Name: new("1756868500-temp-aro-7kvhr-ip"),
+				},
+			},
+			expectedLogs: []testlog.ExpectedLogEntry{
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("load balancer zonal migration: starting critical section"),
+				},
+				{
+					"level": gomega.Equal(logrus.InfoLevel),
+					"msg":   gomega.Equal("associating temporary frontend IP (1756868836-temp-aro-7kvhr-ip) to PLS"),
 				},
 				{
 					"level": gomega.Equal(logrus.InfoLevel),
@@ -396,9 +449,11 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 			env.EXPECT().Now().AnyTimes().Return(time.Unix(1756868836, 0))
 
 			// frontends and rules builds a fresh slice of the given items followed
-			// by the test case's extra (non-API) items, which must be preserved
+			// by the test case's extra (non-API) items, which must be preserved,
+			// and any temporary frontend IPs left behind by an earlier attempt,
+			// which are removed in the final step
 			frontends := func(items ...*armnetwork.FrontendIPConfiguration) []*armnetwork.FrontendIPConfiguration {
-				return append(items, tt.extraFrontends...)
+				return append(append(items, tt.extraFrontends...), tt.leftoverFrontends...)
 			}
 			rules := func(items ...*armnetwork.LoadBalancingRule) []*armnetwork.LoadBalancingRule {
 				return append(append([]*armnetwork.LoadBalancingRule{}, tt.extraRules...), items...)
@@ -419,7 +474,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 					},
 				},
 				Zones: pointerutils.ToSlicePtr([]string{"1", "2", "3"}),
-				Name:  new("1756868836-ip"),
+				Name:  new("1756868836-temp-aro-7kvhr-ip"),
 			}
 
 			lbs.EXPECT().Get(gomock.Any(), rgName, tt.internalLBName, nil).Return(
@@ -469,7 +524,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				Properties: &armnetwork.PrivateLinkServiceProperties{
 					LoadBalancerFrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 						{
-							ID: new(tt.internalLBName + "/frontendIPConfigurations/1756868836-ip"),
+							ID: new(tt.internalLBName + "/frontendIPConfigurations/1756868836-temp-aro-7kvhr-ip"),
 						},
 					},
 				},
@@ -578,7 +633,7 @@ func TestUpdateLoadBalancerZonalMigration(t *testing.T) {
 				Name: new(tt.internalLBName),
 				Properties: &armnetwork.LoadBalancerPropertiesFormat{
 					// the API frontend IP is kept first, for FixSSH
-					FrontendIPConfigurations: frontends(goodFIP),
+					FrontendIPConfigurations: append([]*armnetwork.FrontendIPConfiguration{goodFIP}, tt.extraFrontends...),
 					LoadBalancingRules:       rules(goodRules...),
 				},
 			}, nil).Return(nil).After(newRulesCreation)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -25,6 +26,15 @@ import (
 )
 
 const internalLBFrontendIPName = "internal-lb-ip-v4"
+
+// temporaryFIPToken is a fixed random token in the migration's temporary
+// frontend IP name, so that the name is unlikely to match one that anyone
+// else created.
+const temporaryFIPToken = "7kvhr"
+
+// temporaryFIPNameRegexp matches the migration's temporary frontend IP names,
+// including the "<unix time>-ip" form used by earlier versions.
+var temporaryFIPNameRegexp = regexp.MustCompile(`^[0-9]+-(temp-aro-` + temporaryFIPToken + `-)?ip$`)
 
 var (
 	errFetchInternalLBs = errors.New("error fetching internal load balancer")
@@ -104,7 +114,7 @@ func MigrateInternalLoadBalancerZones(
 	log.Info("load balancer zonal migration: starting critical section")
 
 	// STEP ONE: disassociate the PLS from the existing frontend IP configuration
-	temporaryFIPName := fmt.Sprintf("%d-ip", _env.Now().Unix())
+	temporaryFIPName := fmt.Sprintf("%d-temp-aro-%s-ip", _env.Now().Unix(), temporaryFIPToken)
 	temporaryFIPConfig := &armnetwork_sdk.FrontendIPConfiguration{
 		Properties: &armnetwork_sdk.FrontendIPConfigurationPropertiesFormat{
 			PrivateIPAllocationMethod: new(armnetwork_sdk.IPAllocationMethodDynamic),
@@ -241,13 +251,14 @@ func MigrateInternalLoadBalancerZones(
 		return doc, fmt.Errorf("failure disassociating LB frontend IP from PLS: %w", err)
 	}
 
-	// STEP FIVE: remove bogus frontend IP to clean up
+	// STEP FIVE: remove bogus frontend IP to clean up, along with any left
+	// behind by an earlier attempt
 	log.Info("cleaning up temporary frontend IP")
 	// keep the API frontend IP first, since FixSSH has historically used the
 	// first frontend IP configuration for the SSH rules
 	lb.Properties.FrontendIPConfigurations = append(
 		[]*armnetwork_sdk.FrontendIPConfiguration{newFrontendIP},
-		withoutFrontendIPConfiguration(withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, temporaryFIPName), internalLBFrontendIPName)...,
+		withoutTemporaryFrontendIPConfigurations(withoutFrontendIPConfiguration(lb.Properties.FrontendIPConfigurations, internalLBFrontendIPName))...,
 	)
 	err = arm.Retryable(ctx, func() error {
 		return armLoadBalancersClient.CreateOrUpdateAndWait(ctx, resourceGroupName, lbName, *lb, nil)
@@ -276,6 +287,19 @@ func withoutFrontendIPConfiguration(configs []*armnetwork_sdk.FrontendIPConfigur
 	result := []*armnetwork_sdk.FrontendIPConfiguration{}
 	for _, c := range configs {
 		if c.Name != nil && strings.EqualFold(*c.Name, name) {
+			continue
+		}
+		result = append(result, c)
+	}
+	return result
+}
+
+// withoutTemporaryFrontendIPConfigurations returns the frontend IP
+// configurations other than the migration's temporary ones.
+func withoutTemporaryFrontendIPConfigurations(configs []*armnetwork_sdk.FrontendIPConfiguration) []*armnetwork_sdk.FrontendIPConfiguration {
+	result := []*armnetwork_sdk.FrontendIPConfiguration{}
+	for _, c := range configs {
+		if c.Name != nil && temporaryFIPNameRegexp.MatchString(*c.Name) {
 			continue
 		}
 		result = append(result, c)
