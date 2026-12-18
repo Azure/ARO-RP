@@ -1264,6 +1264,39 @@ func TestClusterObject(t *testing.T) {
 				operatorFlags:  arov1alpha1.OperatorFlags{"some.flag": "some-value", "aro.environment": envType},
 			}),
 		},
+
+		// ── Workload identity (MIWI) ─────────────────────────────────────────────
+		{
+			name: "workload identity cluster disables StorageAccounts controller",
+			oc: func() *api.OpenShiftCluster {
+				oc := newOC()
+				oc.Properties.PlatformWorkloadIdentityProfile = &api.PlatformWorkloadIdentityProfile{}
+				oc.Properties.ServicePrincipalProfile = nil
+				return oc
+			}(),
+			mockSetup: baseEnvSetup,
+			wantCluster: buildExpected(expectedOpts{
+				domain:         "example.com",
+				serviceSubnets: []string{rpPESubnet, rpSubnet},
+				gatewayDomains: []string{},
+				operatorFlags:  arov1alpha1.OperatorFlags{"aro.environment": envType, pkgoperator.StorageAccountsEnabled: pkgoperator.FlagFalse},
+			}),
+		},
+		{
+			name: "non-workload identity cluster does not disable StorageAccounts controller",
+			oc: func() *api.OpenShiftCluster {
+				oc := newOC()
+				oc.Properties.ServicePrincipalProfile = &api.ServicePrincipalProfile{}
+				return oc
+			}(),
+			mockSetup: baseEnvSetup,
+			wantCluster: buildExpected(expectedOpts{
+				domain:         "example.com",
+				serviceSubnets: []string{rpPESubnet, rpSubnet},
+				gatewayDomains: []string{},
+				operatorFlags:  baseFlags,
+			}),
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			controller := gomock.NewController(t)
