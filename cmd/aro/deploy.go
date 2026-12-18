@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/sirupsen/logrus"
@@ -21,7 +22,69 @@ import (
 	"github.com/Azure/ARO-RP/pkg/util/version"
 )
 
+var deploySteps = []string{"predeploy", "deployrp", "upgraderp", "deploygateway", "upgradegateway", "saveversion"}
+
+func selectDeploySteps(name string) ([]string, error) {
+	if name == "" {
+		return slices.Clone(deploySteps), nil
+	}
+
+	step := strings.ToLower(name)
+	if !slices.Contains(deploySteps, step) {
+		return nil, fmt.Errorf("invalid deploy step %q, must be one of: %s", name, strings.Join(deploySteps, ", "))
+	}
+	return []string{step}, nil
+}
+
+func deployStep(ctx context.Context, d pkgdeploy.Deployer, step string) error {
+	switch step {
+	case "predeploy":
+		if err := d.PreDeploy(ctx, 30); err != nil {
+			return fmt.Errorf("pre-deploy failed: %w", err)
+		}
+	case "deployrp":
+		if err := d.DeployRP(ctx); err != nil {
+			return fmt.Errorf("deploy RP failed: %w", err)
+		}
+	case "upgraderp":
+		if err := d.UpgradeRP(ctx); err != nil {
+			return fmt.Errorf("upgrade RP failed: %w", err)
+		}
+	case "deploygateway":
+		if err := d.DeployGateway(ctx); err != nil {
+			return fmt.Errorf("deploy gateway failed: %w", err)
+		}
+	case "upgradegateway":
+		if err := d.UpgradeGateway(ctx); err != nil {
+			return fmt.Errorf("upgrade gateway failed: %w", err)
+		}
+	case "saveversion":
+		if err := d.SaveVersion(ctx); err != nil {
+			return fmt.Errorf("save version failed: %w", err)
+		}
+	default:
+		return fmt.Errorf("unknown deploy step %q", step)
+	}
+	return nil
+}
+
+// runDeploySteps runs steps in order and stops at the first error.
+func runDeploySteps(ctx context.Context, d pkgdeploy.Deployer, steps []string) error {
+	for _, step := range steps {
+		if err := deployStep(ctx, d, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func deploy(ctx context.Context, _log *logrus.Entry) error {
+	steps, err := selectDeploySteps(flag.Arg(3))
+	if err != nil {
+		usage()
+		return err
+	}
+
 	// TODO(mjudeikis): Remove this hack in public once we moved to EV2
 	// We are not able to use MSI in public cloud CI as we would need
 	// to have dedicated node pool with MSI where we can controll which jobs are running
@@ -113,30 +176,5 @@ func deploy(ctx context.Context, _log *logrus.Entry) error {
 		return fmt.Errorf("failed to create deployer: %w", err)
 	}
 
-	if err := deployer.PreDeploy(ctx, 30); err != nil {
-		return fmt.Errorf("pre-deploy failed: %w", err)
-	}
-
-	if err := deployer.DeployRP(ctx); err != nil {
-		return fmt.Errorf("deploy RP failed: %w", err)
-	}
-
-	if err := deployer.UpgradeRP(ctx); err != nil {
-		return fmt.Errorf("upgrade RP failed: %w", err)
-	}
-
-	if err := deployer.DeployGateway(ctx); err != nil {
-		return fmt.Errorf("deploy gateway failed: %w", err)
-	}
-
-	if err := deployer.UpgradeGateway(ctx); err != nil {
-		return fmt.Errorf("upgrade gateway failed: %w", err)
-	}
-
-	// Must be last step so we can be sure there are no RPs at older versions
-	// still serving
-	if err := deployer.SaveVersion(ctx); err != nil {
-		return fmt.Errorf("save version failed: %w", err)
-	}
-	return nil
+	return runDeploySteps(ctx, deployer, steps)
 }
