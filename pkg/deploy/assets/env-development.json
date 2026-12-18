@@ -213,7 +213,7 @@
                 "enableRbacAuthorization": false,
                 "enablePurgeProtection": true
             },
-            "apiVersion": "2019-09-01"
+            "apiVersion": "2026-02-01"
         },
         {
             "properties": {
@@ -223,7 +223,7 @@
             "name": "[concat(concat(take(resourceGroup().name,10), '-dev-disk-enc'), '/', concat(resourceGroup().name, '-disk-encryption-key'))]",
             "type": "Microsoft.KeyVault/vaults/keys",
             "location": "[resourceGroup().location]",
-            "apiVersion": "2019-09-01",
+            "apiVersion": "2026-02-01",
             "dependsOn": [
                 "[resourceId('Microsoft.KeyVault/vaults', concat(take(resourceGroup().name,10), '-dev-disk-enc'))]"
             ]
@@ -247,7 +247,7 @@
                     }
                 ]
             },
-            "apiVersion": "2019-09-01",
+            "apiVersion": "2026-02-01",
             "dependsOn": [
                 "[resourceId('Microsoft.Compute/diskEncryptionSets', concat(resourceGroup().name, '-disk-encryption-set'))]"
             ]
@@ -261,7 +261,7 @@
                     "sourceVault": {
                         "id": "[resourceId('Microsoft.KeyVault/vaults', concat(take(resourceGroup().name,10), '-dev-disk-enc'))]"
                     },
-                    "keyUrl": "[reference(resourceId('Microsoft.KeyVault/vaults/keys', concat(take(resourceGroup().name,10), '-dev-disk-enc'), concat(resourceGroup().name, '-disk-encryption-key')), '2019-09-01', 'Full').properties.keyUriWithVersion]"
+                    "keyUrl": "[reference(resourceId('Microsoft.KeyVault/vaults/keys', concat(take(resourceGroup().name,10), '-dev-disk-enc'), concat(resourceGroup().name, '-disk-encryption-key')), '2026-02-01', 'Full').properties.keyUriWithVersion]"
                 }
             },
             "name": "[concat(resourceGroup().name, '-disk-encryption-set')]",

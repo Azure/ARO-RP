@@ -100,7 +100,7 @@
                 "enablePurgeProtection": true
             },
             "condition": "[parameters('ci')]",
-            "apiVersion": "2019-09-01"
+            "apiVersion": "2026-02-01"
         },
         {
             "name": "[concat(parameters('kvName'), '/Microsoft.Authorization/', guid('crypto service encryption user role on disk encryption set keyvault', resourceGroup().id, subscription().subscriptionId))]",
@@ -125,7 +125,7 @@
             "type": "Microsoft.KeyVault/vaults/keys",
             "location": "[resourceGroup().location]",
             "condition": "[parameters('ci')]",
-            "apiVersion": "2019-09-01",
+            "apiVersion": "2026-02-01",
             "dependsOn": [
                 "[resourceId('Microsoft.KeyVault/vaults', parameters('kvName'))]"
             ]
@@ -139,7 +139,7 @@
                     "sourceVault": {
                         "id": "[resourceId('Microsoft.KeyVault/vaults', parameters('kvName'))]"
                     },
-                    "keyUrl": "[reference(resourceId('Microsoft.KeyVault/vaults/keys', parameters('kvName'), concat(resourceGroup().name, '-disk-encryption-key')), '2019-09-01', 'Full').properties.keyUriWithVersion]"
+                    "keyUrl": "[reference(resourceId('Microsoft.KeyVault/vaults/keys', parameters('kvName'), concat(resourceGroup().name, '-disk-encryption-key')), '2026-02-01', 'Full').properties.keyUriWithVersion]"
                 }
             },
             "name": "[concat(resourceGroup().name, '-disk-encryption-set')]",
