@@ -202,7 +202,7 @@ func NewFrontend(ctx context.Context,
 		appLensActionsFactory: appLensActionsFactory,
 
 		quotaValidator:     quotaValidator{},
-		skuValidator:       skuValidator{},
+		skuValidator:       skuValidator{log: baseLog},
 		providersValidator: providersValidator{},
 		featuresValidator:  featuresValidator{},
 
