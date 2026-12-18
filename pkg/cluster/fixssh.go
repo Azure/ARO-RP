@@ -207,7 +207,11 @@ func checkAndUpdateLB(ctx context.Context, log *logrus.Entry, lbClient armnetwor
 
 	lb = &_lb.LoadBalancer
 
-	if updateLB(log, lb, lbName) {
+	changed, err := updateLB(log, lb, lbName)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
 		log.Infof("Updating Load Balancer %s", lbName)
 		err = arm.Retryable(ctx, func() error {
 			return lbClient.CreateOrUpdateAndWait(ctx, resourceGroup, lbName, *lb, nil)
@@ -219,7 +223,7 @@ func checkAndUpdateLB(ctx context.Context, log *logrus.Entry, lbClient armnetwor
 	return lb, nil
 }
 
-func updateLB(log *logrus.Entry, lb *armnetwork_sdk.LoadBalancer, lbName string) (changed bool) {
+func updateLB(log *logrus.Entry, lb *armnetwork_sdk.LoadBalancer, lbName string) (changed bool, err error) {
 backendAddressPools:
 	for i := range 3 {
 		name := fmt.Sprintf("ssh-%d", i)
@@ -245,12 +249,17 @@ loadBalancingRules:
 			}
 		}
 
+		frontendIPConfigurationID := apiFrontendIPConfigurationID(lb)
+		if frontendIPConfigurationID == nil {
+			return false, fmt.Errorf("internal load balancer %s has no frontend IP configuration named %s", lbName, internalLBFrontendIPName)
+		}
+
 		changed = true
 		log.Infof("Adding SSH Load Balancing Rule for %s to Internal Load Balancer %s", name, lbName)
 		lb.Properties.LoadBalancingRules = append(lb.Properties.LoadBalancingRules, &armnetwork_sdk.LoadBalancingRule{
 			Properties: &armnetwork_sdk.LoadBalancingRulePropertiesFormat{
 				FrontendIPConfiguration: &armnetwork_sdk.SubResource{
-					ID: lb.Properties.FrontendIPConfigurations[0].ID,
+					ID: frontendIPConfigurationID,
 				},
 				BackendAddressPool: &armnetwork_sdk.SubResource{
 					ID: new(fmt.Sprintf("%s/backendAddressPools/ssh-%d", *lb.ID, i)),
@@ -271,7 +280,7 @@ loadBalancingRules:
 
 	for _, p := range lb.Properties.Probes {
 		if strings.EqualFold(*p.Name, "ssh") {
-			return changed
+			return changed, nil
 		}
 	}
 
@@ -287,7 +296,7 @@ loadBalancingRules:
 		Name: new("ssh"),
 	})
 
-	return changed
+	return changed, nil
 }
 
 func deleteOrphanedNIC(ctx context.Context, log *logrus.Entry, interfacesClient armnetwork.InterfacesClient, nic *armnetwork_sdk.Interface, resourceGroup string, masterSubnetID string) error {
@@ -315,5 +324,16 @@ func deleteOrphanedNIC(ctx context.Context, log *logrus.Entry, interfacesClient 
 		return err
 	}
 
+	return nil
+}
+
+// apiFrontendIPConfigurationID returns the ID of the API server's internal
+// frontend IP configuration, or nil if none has the expected name.
+func apiFrontendIPConfigurationID(lb *armnetwork_sdk.LoadBalancer) *string {
+	for _, c := range lb.Properties.FrontendIPConfigurations {
+		if c.Name != nil && strings.EqualFold(*c.Name, internalLBFrontendIPName) {
+			return c.ID
+		}
+	}
 	return nil
 }
