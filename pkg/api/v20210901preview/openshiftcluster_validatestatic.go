@@ -200,6 +200,12 @@ func (sv openShiftClusterStaticValidator) validateNetworkProfile(path string, np
 		return api.NewCloudError(http.StatusBadRequest, api.CloudErrorCodeInvalidParameter, path+".podCidr", fmt.Sprintf("The provided pod CIDR '%s' is invalid: must be IPv4.", np.PodCIDR))
 	}
 
+	// SDN is not supported for cluster installs of version 4.15+
+	// version 4.14 and earlier are not allowed at install time, so reject any cluster install with SDN
+	if isCreate && np.SoftwareDefinedNetwork == SoftwareDefinedNetworkOpenShiftSDN {
+		return api.NewCloudError(http.StatusBadRequest, api.CloudErrorCodeInvalidParameter, path, fmt.Sprintf("%s networking is not supported at install time.", SoftwareDefinedNetworkOpenShiftSDN))
+	}
+
 	// Only validate against JoinCIDRRange during cluster creation
 	// For existing clusters, allow OVN default ranges to support SDN->OVN migrations
 	if isCreate && np.SoftwareDefinedNetwork == SoftwareDefinedNetworkOVNKubernetes {
