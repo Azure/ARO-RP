@@ -96,3 +96,6 @@ versions:
 
   - openShiftVersion: "4.21"
     platformWorkloadIdentityRoles: *role_set
+
+  - openShiftVersion: "4.22"
+    platformWorkloadIdentityRoles: *role_set
