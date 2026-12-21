@@ -546,6 +546,23 @@ func TestFixSSH(t *testing.T) {
 			nicErrorExpected:    false,
 			wantError:           "load balancer not found",
 		},
+		{
+			name:                "Rejects a missing API frontend even when all SSH rules exist",
+			architectureVersion: api.ArchitectureVersionV2,
+			ilb:                 infraID + "-internal",
+			ilbID:               "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" + resourceGroup + "/providers/Microsoft.Network/loadBalancers/" + infraID + "-internal",
+			loadbalancer: func(lbID string) armnetwork.LoadBalancer {
+				lb := lbAfter(lbID)
+				frontend := lb.Properties.FrontendIPConfigurations[0]
+				frontend.Name = new("other-frontend")
+				frontend.ID = new(lbID + "/frontendIPConfigurations/other-frontend")
+				for _, rule := range lb.Properties.LoadBalancingRules {
+					rule.Properties.FrontendIPConfiguration.ID = frontend.ID
+				}
+				return lb
+			},
+			wantError: "internal load balancer " + infraID + "-internal has no frontend IP configuration named " + ipc,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -732,9 +749,9 @@ func TestUpdateLBWithoutAPIFrontendIPConfiguration(t *testing.T) {
 	}
 
 	_, log := testlog.LogForTesting(t)
-	_, err := updateLB(log, lb, "lb")
+	changed, err := updateLB(log, lb, "lb")
 	utilerror.AssertErrorMessage(t, err, "internal load balancer lb has no frontend IP configuration named internal-lb-ip-v4")
-	for _, r := range lb.Properties.LoadBalancingRules {
-		t.Errorf("unexpected rule %s", *r.Name)
+	if changed || len(lb.Properties.BackendAddressPools) != 0 || len(lb.Properties.LoadBalancingRules) != 0 || len(lb.Properties.Probes) != 0 {
+		t.Error("expected the load balancer to remain unchanged")
 	}
 }

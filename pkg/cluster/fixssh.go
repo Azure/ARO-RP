@@ -224,6 +224,11 @@ func checkAndUpdateLB(ctx context.Context, log *logrus.Entry, lbClient armnetwor
 }
 
 func updateLB(log *logrus.Entry, lb *armnetwork_sdk.LoadBalancer, lbName string) (changed bool, err error) {
+	frontendIPConfigurationID := apiFrontendIPConfigurationID(lb)
+	if frontendIPConfigurationID == nil {
+		return false, fmt.Errorf("internal load balancer %s has no frontend IP configuration named %s", lbName, internalLBFrontendIPName)
+	}
+
 backendAddressPools:
 	for i := range 3 {
 		name := fmt.Sprintf("ssh-%d", i)
@@ -247,11 +252,6 @@ loadBalancingRules:
 			if strings.EqualFold(*r.Name, name) {
 				continue loadBalancingRules
 			}
-		}
-
-		frontendIPConfigurationID := apiFrontendIPConfigurationID(lb)
-		if frontendIPConfigurationID == nil {
-			return false, fmt.Errorf("internal load balancer %s has no frontend IP configuration named %s", lbName, internalLBFrontendIPName)
 		}
 
 		changed = true
