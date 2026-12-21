@@ -95,6 +95,59 @@ func TestAuthenticate(t *testing.T) {
 			},
 		},
 		{
+			name:         "Non-canonical //admin path requires AdminAuth",
+			urlPath:      "//admin/clusters",
+			isAdminAuth:  false,
+			enableMISE:   true,
+			isMiseAuth:   true,
+			isArmAuth:    true,
+			expectStatus: http.StatusForbidden,
+			expectLogs: []testlog.ExpectedLogEntry{
+				{
+					"level":     gomega.Equal(logrus.ErrorLevel),
+					"msg":       gomega.Equal("Authentication Failed"),
+					"requestID": gomega.Equal("1234"),
+				},
+			},
+		},
+		{
+			name:         "Non-canonical /./admin path requires AdminAuth",
+			urlPath:      "/./admin/clusters",
+			isAdminAuth:  false,
+			enableMISE:   true,
+			isMiseAuth:   true,
+			expectStatus: http.StatusForbidden,
+			expectLogs: []testlog.ExpectedLogEntry{
+				{
+					"level":     gomega.Equal(logrus.ErrorLevel),
+					"msg":       gomega.Equal("Authentication Failed"),
+					"requestID": gomega.Equal("1234"),
+				},
+			},
+		},
+		{
+			name:         "Non-canonical /x/../admin path requires AdminAuth",
+			urlPath:      "/x/../admin/clusters",
+			isAdminAuth:  false,
+			enableMISE:   true,
+			isMiseAuth:   true,
+			expectStatus: http.StatusForbidden,
+			expectLogs: []testlog.ExpectedLogEntry{
+				{
+					"level":     gomega.Equal(logrus.ErrorLevel),
+					"msg":       gomega.Equal("Authentication Failed"),
+					"requestID": gomega.Equal("1234"),
+				},
+			},
+		},
+		{
+			name:         "Canonical /admin path success with AdminAuth",
+			urlPath:      "/admin/clusters",
+			isAdminAuth:  true,
+			expectStatus: http.StatusOK,
+			expectLogs:   []testlog.ExpectedLogEntry{},
+		},
+		{
 			name:         "ARM authentication success via MISE",
 			enableMISE:   true,
 			isMiseAuth:   true,

@@ -5,7 +5,6 @@ package middleware
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -40,7 +39,7 @@ func (a AuthMiddleware) Authenticate(h http.Handler) http.Handler {
 		// Admin API authorisation (Geneva Actions) is performed via mutual TLS
 		// authentication
 		apiVersion := r.URL.Query().Get(api.APIVersionKey)
-		if apiVersion == admin.APIVersion || strings.HasPrefix(r.URL.Path, "/admin") {
+		if apiVersion == admin.APIVersion || isAdminPath(r) {
 			authenticated = a.AdminAuth.IsAuthorized(r.TLS)
 		} else {
 			// ARM traffic is authenticated via either MISE or mutual TLS
