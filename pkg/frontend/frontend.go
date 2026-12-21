@@ -588,7 +588,11 @@ func (f *frontend) Run(ctx context.Context, stop <-chan struct{}, done chan<- st
 	}
 
 	f.s = &http.Server{
-		Handler:     middleware.Lowercase(f.setupRouter()),
+		// CleanPath runs after Lowercase so that it also reconciles RawPath
+		// with the lowercased Path, and before the router so that the
+		// /admin authentication and audit checks see the same path chi
+		// routes on.
+		Handler:     middleware.Lowercase(middleware.CleanPath(f.setupRouter())),
 		ReadTimeout: 10 * time.Second,
 		IdleTimeout: 2 * time.Minute,
 		ErrorLog:    log.New(f.baseLog.Writer(), "", 0),
