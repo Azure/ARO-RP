@@ -297,6 +297,7 @@ const (
 	VMSizeStandardD8sV5  VMSize = "Standard_D8s_v5"
 	VMSizeStandardD16sV5 VMSize = "Standard_D16s_v5"
 	VMSizeStandardD32sV5 VMSize = "Standard_D32s_v5"
+	VMSizeStandardD48sV5 VMSize = "Standard_D48s_v5"
 	VMSizeStandardD64sV5 VMSize = "Standard_D64s_v5"
 	VMSizeStandardD96sV5 VMSize = "Standard_D96s_v5"
 

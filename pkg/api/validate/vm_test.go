@@ -547,6 +547,22 @@ func TestVMSizeIsValidForVersion(t *testing.T) {
 			desiredResult:     VMValidityOK,
 		},
 		{
+			name:              "Standard_D48s_v5 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48sV5,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48s_v5 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48sV5,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
 			name:              "Standard_F72s_v2 is valid for any version as worker",
 			vmSize:            api.VMSizeStandardF72sV2,
 			requireD2sWorkers: false,
@@ -579,5 +595,13 @@ func TestVMSizeIsValidForVersion(t *testing.T) {
 				t.Errorf("Want %v, got %v", tt.desiredResult, result)
 			}
 		})
+	}
+}
+
+func TestVMSizeFromNameStandardD48sV5(t *testing.T) {
+	want := api.VMSizeStruct{CoreCount: 48, Family: "standardDSv5Family"}
+	got, ok := VMSizeFromName("Standard_D48s_v5")
+	if !ok || got != want {
+		t.Errorf("VMSizeFromName(Standard_D48s_v5) = (%+v, %t), want (%+v, true)", got, ok, want)
 	}
 }
