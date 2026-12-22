@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	sdkcompute "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v7"
 
@@ -21,7 +23,9 @@ type SkuValidator interface {
 	ValidateVMSku(ctx context.Context, environment env.Interface, subscriptionID string, fpCred azcore.TokenCredential, oc *api.OpenShiftCluster) error
 }
 
-type skuValidator struct{}
+type skuValidator struct {
+	log *logrus.Entry
+}
 
 func (s skuValidator) ValidateVMSku(ctx context.Context, environment env.Interface, subscriptionID string, fpCred azcore.TokenCredential, oc *api.OpenShiftCluster) error {
 	armResourceSKUsClient, err := armcompute.NewResourceSKUsClient(subscriptionID, fpCred, environment.Environment().ArmClientOptions())
@@ -29,11 +33,11 @@ func (s skuValidator) ValidateVMSku(ctx context.Context, environment env.Interfa
 		return err
 	}
 
-	return validateVMSku(ctx, oc, armResourceSKUsClient)
+	return s.validateVMSku(ctx, oc, armResourceSKUsClient)
 }
 
 // validateVMSku uses resourceSkusClient to ensure that the VM sizes listed in the cluster document are available for use in the target region.
-func validateVMSku(ctx context.Context, oc *api.OpenShiftCluster, resourceSkusClient armcompute.ResourceSKUsClient) error {
+func (s skuValidator) validateVMSku(ctx context.Context, oc *api.OpenShiftCluster, resourceSkusClient armcompute.ResourceSKUsClient) error {
 	// Get a list of available worker SKUs, filtering by location. We initialized a new resourceSkusClient
 	// so that we can determine SKU availability within target cluster subscription instead of within RP subscription.
 	location := oc.Location
@@ -44,7 +48,7 @@ func validateVMSku(ctx context.Context, oc *api.OpenShiftCluster, resourceSkusCl
 		skus = append(skus, string(workerprofile.VMSize))
 	}
 
-	filteredSkus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, resourceSkusClient, location, skus)
+	filteredSkus, err := computeskus.SelectVMSkusInCurrentRegion(ctx, s.log, resourceSkusClient, location, skus)
 	if err != nil {
 		return err
 	}

@@ -165,7 +165,6 @@ func main() {
 
 	flag.Parse()
 
-	if err := run(context.Background(), log, flags); err != nil {
-		log.Fatal(err)
-	}
+	// run() blocks until a fatal error.
+	log.Fatal(run(context.Background(), log, flags))
 }

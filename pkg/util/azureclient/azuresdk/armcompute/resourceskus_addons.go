@@ -86,7 +86,7 @@ func (c *resourceSKUsClient) List(ctx context.Context, filter string, includeExt
 
 				next, cont, err := streamResourceSKUsPage(resp.Body, yield)
 				if err != nil {
-					return resourceSKUsPage{}, fmt.Errorf("decoding resource SKUs page: %w", err)
+					return resourceSKUsPage{}, fmt.Errorf("%w: %w", ErrDecodingSKUPage, markJSONContentError(err))
 				}
 				if !cont {
 					stopped = true
@@ -104,6 +104,47 @@ func (c *resourceSKUsClient) List(ctx context.Context, filter string, includeExt
 			}
 		}
 	}
+}
+
+// ErrDecodingSKUPage wraps decode errors from the streamed SKU response
+// body. The streaming List() skips body download, so these errors occur
+// after azcore's retry policy has already run. pkg/util/computeskus
+// retries errors that match this sentinel, except those marked
+// non-retriable.
+var ErrDecodingSKUPage = errors.New("decoding resource SKUs page")
+
+// NonRetriable mirrors the SDK's internal errorinfo.NonRetriable marker.
+// Errors implementing it satisfy the SDK's retry check as well as ours.
+type NonRetriable interface {
+	error
+	NonRetriable()
+}
+
+// NonRetriableError marks err as non-retriable.
+func NonRetriableError(err error) error {
+	if errors.As(err, new(NonRetriable)) {
+		return err
+	}
+	return &nonRetriableError{err}
+}
+
+type nonRetriableError struct {
+	error
+}
+
+func (*nonRetriableError) NonRetriable() {}
+
+func (e *nonRetriableError) Unwrap() error { return e.error }
+
+// markJSONContentError marks JSON content errors as non-retriable.
+// Interrupted reads produce I/O errors, which stay retryable.
+func markJSONContentError(err error) error {
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+		return NonRetriableError(err)
+	}
+	return err
 }
 
 // skipBodyDownload stops the pipeline from fully buffering the response
@@ -171,9 +212,16 @@ func streamResourceSKUsPage(body io.ReadCloser, yield func(armcompute.ResourceSK
 				return "", false, err
 			}
 			for dec.More() {
-				var sku armcompute.ResourceSKU
-				if err := dec.Decode(&sku); err != nil {
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
 					return "", false, err
+				}
+				var sku armcompute.ResourceSKU
+				// An interrupted read can only fail Decode(), so any
+				// Unmarshal() failure is a defect in the response that
+				// would repeat on retry.
+				if err := json.Unmarshal(raw, &sku); err != nil {
+					return "", false, NonRetriableError(err)
 				}
 				if !yield(sku, nil) {
 					return "", false, nil

@@ -190,11 +190,11 @@ func (a *azureActions) VMStopAndWait(ctx context.Context, vmName string, dealloc
 }
 
 func (a *azureActions) VMGetSKUs(ctx context.Context, vmSizes []string) (map[string]*sdkcompute.ResourceSKU, error) {
-	return computeskus.SelectVMSkusInCurrentRegion(ctx, a.resourceSkus, a.env.Location(), vmSizes)
+	return computeskus.SelectVMSkusInCurrentRegion(ctx, a.log, a.resourceSkus, a.env.Location(), vmSizes)
 }
 
 func (a *azureActions) VMSizeList(ctx context.Context) ([]string, error) {
-	return computeskus.ListUnrestrictedVMSkusInCurrentRegion(ctx, a.resourceSkus, a.env.Location())
+	return computeskus.ListUnrestrictedVMSkusInCurrentRegion(ctx, a.log, a.resourceSkus, a.env.Location())
 }
 
 func (a *azureActions) VMResize(ctx context.Context, vmName string, size string) error {
