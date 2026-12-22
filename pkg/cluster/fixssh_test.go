@@ -15,6 +15,7 @@ import (
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	mock_armnetwork "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/armnetwork"
+	utilerror "github.com/Azure/ARO-RP/test/util/error"
 	testlog "github.com/Azure/ARO-RP/test/util/log"
 )
 
@@ -31,7 +32,8 @@ func lbBefore(lbID string) armnetwork.LoadBalancer {
 		Properties: &armnetwork.LoadBalancerPropertiesFormat{
 			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 				{
-					ID: new(lbID + "/frontendIPConfigurations/" + ipc),
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
 				},
 			},
 			BackendAddressPools: []*armnetwork.BackendAddressPool{},
@@ -47,7 +49,8 @@ func lbAfter(lbID string) armnetwork.LoadBalancer {
 		Properties: &armnetwork.LoadBalancerPropertiesFormat{
 			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
 				{
-					ID: new(lbID + "/frontendIPConfigurations/" + ipc),
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
 				},
 			},
 			BackendAddressPools: []*armnetwork.BackendAddressPool{
@@ -543,6 +546,23 @@ func TestFixSSH(t *testing.T) {
 			nicErrorExpected:    false,
 			wantError:           "load balancer not found",
 		},
+		{
+			name:                "Rejects a missing API frontend even when all SSH rules exist",
+			architectureVersion: api.ArchitectureVersionV2,
+			ilb:                 infraID + "-internal",
+			ilbID:               "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" + resourceGroup + "/providers/Microsoft.Network/loadBalancers/" + infraID + "-internal",
+			loadbalancer: func(lbID string) armnetwork.LoadBalancer {
+				lb := lbAfter(lbID)
+				frontend := lb.Properties.FrontendIPConfigurations[0]
+				frontend.Name = new("other-frontend")
+				frontend.ID = new(lbID + "/frontendIPConfigurations/other-frontend")
+				for _, rule := range lb.Properties.LoadBalancingRules {
+					rule.Properties.FrontendIPConfiguration.ID = frontend.ID
+				}
+				return lb
+			},
+			wantError: "internal load balancer " + infraID + "-internal has no frontend IP configuration named " + ipc,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -677,5 +697,61 @@ func TestFixSSH(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+func TestUpdateLBUsesAPIFrontendIPConfiguration(t *testing.T) {
+	lbID := "lbID"
+	lb := &armnetwork.LoadBalancer{
+		ID: new(lbID),
+		Properties: &armnetwork.LoadBalancerPropertiesFormat{
+			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/a0123456789abcdef"),
+					Name: new("a0123456789abcdef"),
+				},
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/" + ipc),
+					Name: new(ipc),
+				},
+			},
+		},
+	}
+
+	_, log := testlog.LogForTesting(t)
+	changed, err := updateLB(log, lb, "lb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("expected load balancer to be changed")
+	}
+
+	for _, r := range lb.Properties.LoadBalancingRules {
+		if got, want := *r.Properties.FrontendIPConfiguration.ID, lbID+"/frontendIPConfigurations/"+ipc; got != want {
+			t.Errorf("rule %s: got frontend IP configuration %q, want %q", *r.Name, got, want)
+		}
+	}
+}
+
+func TestUpdateLBWithoutAPIFrontendIPConfiguration(t *testing.T) {
+	lbID := "lbID"
+	lb := &armnetwork.LoadBalancer{
+		ID: new(lbID),
+		Properties: &armnetwork.LoadBalancerPropertiesFormat{
+			FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{
+				{
+					ID:   new(lbID + "/frontendIPConfigurations/a0123456789abcdef"),
+					Name: new("a0123456789abcdef"),
+				},
+			},
+		},
+	}
+
+	_, log := testlog.LogForTesting(t)
+	changed, err := updateLB(log, lb, "lb")
+	utilerror.AssertErrorMessage(t, err, "internal load balancer lb has no frontend IP configuration named internal-lb-ip-v4")
+	if changed || len(lb.Properties.BackendAddressPools) != 0 || len(lb.Properties.LoadBalancingRules) != 0 || len(lb.Properties.Probes) != 0 {
+		t.Error("expected the load balancer to remain unchanged")
 	}
 }
