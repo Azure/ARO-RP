@@ -1200,7 +1200,9 @@ func TestEnsureGatewayCreate(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			_, log := testlog.LogForTesting(t)
 			m := &manager{
+				log:       log,
 				env:       env,
 				db:        dbOpenShiftClusters,
 				dbGateway: dbGateway,

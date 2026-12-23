@@ -283,6 +283,8 @@ func (m *manager) ensureGatewayCreate(ctx context.Context) error {
 		return err
 	}
 
+	m.log.Printf("ensuring gateway private endpoint %s", *pe.ID)
+
 	var pls armnetwork.PrivateLinkServicesClientGetResponse
 
 	if m.env.IsLocalDevelopmentMode() {
@@ -328,6 +330,8 @@ func (m *manager) ensureGatewayCreate(ctx context.Context) error {
 	if linkIdentifier == "" {
 		return errors.New("private endpoint connection not found")
 	}
+
+	m.log.Printf("creating gateway record for linkIdentifier %s", linkIdentifier)
 
 	_, err = m.dbGateway.Create(ctx, &api.GatewayDocument{
 		ID: linkIdentifier,
