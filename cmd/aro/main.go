@@ -21,7 +21,7 @@ import (
 
 func usage() {
 	fmt.Fprint(flag.CommandLine.Output(), "usage:\n")
-	fmt.Fprintf(flag.CommandLine.Output(), "  %s deploy config.yaml location\n", os.Args[0])
+	fmt.Fprintf(flag.CommandLine.Output(), "  %s deploy config.yaml location [%s]\n", os.Args[0], strings.Join(deploySteps, "|"))
 	fmt.Fprintf(flag.CommandLine.Output(), "  %s gateway\n", os.Args[0])
 	fmt.Fprintf(flag.CommandLine.Output(), "  %s mirror [release_image...]\n", os.Args[0])
 	fmt.Fprintf(flag.CommandLine.Output(), "  %s monitor\n", os.Args[0])
@@ -53,7 +53,7 @@ func main() {
 	var err error
 	switch serviceName {
 	case env.SERVICE_DEPLOY:
-		checkArgs(3)
+		checkArgsRange(3, 4)
 		err = deploy(ctx, log)
 	case env.SERVICE_GATEWAY:
 		checkArgs(1)
@@ -106,6 +106,13 @@ func checkArgs(required int) {
 
 func checkMinArgs(required int) {
 	if len(flag.Args()) < required {
+		usage()
+		os.Exit(2)
+	}
+}
+
+func checkArgsRange(min, max int) {
+	if n := len(flag.Args()); n < min || n > max {
 		usage()
 		os.Exit(2)
 	}
