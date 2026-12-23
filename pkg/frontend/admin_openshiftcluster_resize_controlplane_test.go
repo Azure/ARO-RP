@@ -158,10 +158,11 @@ func TestIsNodeReady(t *testing.T) {
 	ctx := context.Background()
 
 	for _, tt := range []struct {
-		name      string
-		mocks     func(*mock_adminactions.MockKubeActions)
-		wantReady bool
-		wantErr   string
+		name              string
+		mocks             func(*mock_adminactions.MockKubeActions)
+		wantReady         bool
+		wantErr           string
+		wantJSONTypeError *json.UnmarshalTypeError
 	}{
 		{
 			name: "node is ready",
@@ -204,7 +205,10 @@ func TestIsNodeReady(t *testing.T) {
 					Return([]byte(`{"apiVersion":"v1","kind":"Node","metadata":{"name":"master-0"},"status":{"conditions":"bad"}}`), nil)
 			},
 			wantReady: false,
-			wantErr:   "json: cannot unmarshal string into Go struct field NodeStatus.status.conditions of type []v1.NodeCondition",
+			wantJSONTypeError: &json.UnmarshalTypeError{
+				Value: "string",
+				Field: "status.conditions",
+			},
 		},
 		{
 			name: "node without conditions is treated as not ready",
@@ -222,7 +226,18 @@ func TestIsNodeReady(t *testing.T) {
 			tt.mocks(k)
 
 			ready, err := isNodeReady(ctx, k, "master-0")
-			utilerror.AssertErrorMessage(t, err, tt.wantErr)
+			if tt.wantJSONTypeError != nil {
+				var gotErr *json.UnmarshalTypeError
+				if !errors.As(err, &gotErr) {
+					t.Fatalf("got error '%v', but wanted a *json.UnmarshalTypeError", err)
+				}
+				if gotErr.Value != tt.wantJSONTypeError.Value || gotErr.Field != tt.wantJSONTypeError.Field {
+					t.Errorf("got %s for field %q, but wanted %s for field %q",
+						gotErr.Value, gotErr.Field, tt.wantJSONTypeError.Value, tt.wantJSONTypeError.Field)
+				}
+			} else {
+				utilerror.AssertErrorMessage(t, err, tt.wantErr)
+			}
 			if ready != tt.wantReady {
 				t.Errorf("got ready=%v, want %v", ready, tt.wantReady)
 			}

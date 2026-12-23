@@ -32,6 +32,8 @@ const (
 	mockVnetRG         = "fake-vnet-rg"
 	mockVnetName       = "fake-vnet"
 	mockSubnetName     = "cluster-worker"
+	mockMasterSubnetID = "/subscriptions/" + mockSubscriptionID + "/resourceGroups/" + mockVnetRG +
+		"/providers/Microsoft.Network/virtualNetworks/" + mockVnetName + "/subnets/master"
 )
 
 func TestWorkerProfilesEnricherTask(t *testing.T) {
@@ -112,20 +114,34 @@ func TestWorkerProfilesEnricherTask(t *testing.T) {
 			givenOc: getGivenOc(clusterID),
 		},
 		{
-			name:   "machine set list request failed",
-			client: createFakeClientWithError(),
-			wantOc: &api.OpenShiftCluster{
-				ID: clusterID,
-			},
+			name:    "machine set list request failed",
+			client:  createFakeClientWithError(),
+			wantOc:  getWantOc(clusterID, nil),
 			givenOc: getGivenOc(clusterID),
 			wantErr: "fake list error",
 		},
 		{
-			name:   "invalid cluster object",
-			client: machinefake.NewSimpleClientset(),
+			name:   "invalid master subnet",
+			client: machinefake.NewSimpleClientset(createMachineSet("fake-worker-profile-1", validProvSpec())),
 			wantOc: &api.OpenShiftCluster{
-				ID: "invalid",
+				ID: clusterID,
+				Properties: api.OpenShiftClusterProperties{
+					MasterProfile: api.MasterProfile{
+						SubnetID: "invalid",
+					},
+				},
 			},
+			givenOc: func() *api.OpenShiftCluster {
+				oc := getGivenOc(clusterID)
+				oc.Properties.MasterProfile.SubnetID = "invalid"
+				return oc
+			}(),
+			wantErr: `invalid master subnet ID "invalid"`,
+		},
+		{
+			name:    "invalid cluster object",
+			client:  machinefake.NewSimpleClientset(),
+			wantOc:  getWantOc("invalid", nil),
 			givenOc: getGivenOc("invalid"),
 			wantErr: "parsing failed for invalid. Invalid resource Id format",
 		},
@@ -149,6 +165,163 @@ func TestWorkerProfilesEnricherTask(t *testing.T) {
 				t.Error(cmp.Diff(tc.givenOc, tc.wantOc, gocmp.AllowUnexported(sync.Mutex{})))
 			}
 		})
+	}
+}
+
+func TestWorkerProfilesEnricherValidatesUntrustedResourceIDs(t *testing.T) {
+	_, log := testlog.LogForTesting(t)
+
+	clusterID := fmt.Sprintf(
+		"/subscriptions/%s/resourceGroups/group/providers/Microsoft.RedHatOpenShift/openShiftClusters/cluster",
+		mockSubscriptionID,
+	)
+	validDESID := fmt.Sprintf(
+		"/subscriptions/%s/resourceGroups/fake-rg/providers/Microsoft.Compute/diskEncryptionSets/fake-des",
+		mockSubscriptionID,
+	)
+	crossSubscriptionDESID := "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fake-rg/providers/Microsoft.Compute/diskEncryptionSets/fake-des"
+	differentDESID := fmt.Sprintf(
+		"/subscriptions/%s/resourceGroups/fake-rg/providers/Microsoft.Compute/diskEncryptionSets/different-des",
+		mockSubscriptionID,
+	)
+
+	for _, tt := range []struct {
+		name              string
+		networkRG         string
+		vnet              string
+		subnet            string
+		workerDESID       string
+		masterDESID       string
+		wantWorkerProfile api.WorkerProfile
+	}{
+		{
+			name:              "valid worker subnet and matching disk encryption set",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			workerDESID:       validDESID,
+			masterDESID:       validDESID,
+			wantWorkerProfile: validSecurityWorkerProfile(validDESID),
+		},
+		{
+			name:              "worker subnet is in another virtual network",
+			networkRG:         "other-vnet-rg",
+			vnet:              "other-vnet",
+			subnet:            mockSubnetName,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker network resource group contains path traversal",
+			networkRG:         mockVnetRG + "/../../other-rg",
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker subnet is the master subnet",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            "master",
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker disk encryption set is missing while master has one",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			masterDESID:       validDESID,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker disk encryption set is in another subscription",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			workerDESID:       crossSubscriptionDESID,
+			masterDESID:       validDESID,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker disk encryption set differs from master",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			workerDESID:       differentDESID,
+			masterDESID:       validDESID,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+		{
+			name:              "worker disk encryption set is malformed",
+			networkRG:         mockVnetRG,
+			vnet:              mockVnetName,
+			subnet:            mockSubnetName,
+			workerDESID:       "not-a-resource-id",
+			masterDESID:       validDESID,
+			wantWorkerProfile: api.WorkerProfile{Name: "fake-worker-profile-1", Count: 1},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			oc := getGivenOc(clusterID)
+			oc.Properties.MasterProfile.DiskEncryptionSetID = tt.masterDESID
+
+			client := machinefake.NewSimpleClientset(createMachineSet(
+				"fake-worker-profile-1",
+				provSpecWithResourceIDs(tt.networkRG, tt.vnet, tt.subnet, tt.workerDESID),
+			))
+
+			err := machineClientEnricher{}.Enrich(context.Background(), log, oc, nil, nil, client, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(oc.Properties.WorkerProfilesStatus) != 1 {
+				t.Fatalf("expected one worker profile, got %d", len(oc.Properties.WorkerProfilesStatus))
+			}
+			if !reflect.DeepEqual(oc.Properties.WorkerProfilesStatus[0], tt.wantWorkerProfile) {
+				t.Errorf("unexpected worker profile:\n%s", cmp.Diff(oc.Properties.WorkerProfilesStatus[0], tt.wantWorkerProfile))
+			}
+		})
+	}
+}
+
+func validSecurityWorkerProfile(diskEncryptionSetID string) api.WorkerProfile {
+	workerSubnetID := fmt.Sprintf(
+		"/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Network/virtualNetworks/%s/subnets/%s",
+		mockSubscriptionID, mockVnetRG, mockVnetName, mockSubnetName,
+	)
+
+	return api.WorkerProfile{
+		Name:                "fake-worker-profile-1",
+		VMSize:              api.VMSizeStandardD4sV3,
+		DiskSizeGB:          512,
+		EncryptionAtHost:    api.EncryptionAtHostDisabled,
+		SubnetID:            workerSubnetID,
+		Count:               1,
+		DiskEncryptionSetID: diskEncryptionSetID,
+	}
+}
+
+func provSpecWithResourceIDs(networkResourceGroup, vnet, subnet, diskEncryptionSetID string) machinev1beta1.ProviderSpec {
+	managedDisk := ""
+	if diskEncryptionSetID != "" {
+		managedDisk = fmt.Sprintf(`,"managedDisk":{"diskEncryptionSet":{"id":%q}}`, diskEncryptionSetID)
+	}
+
+	return machinev1beta1.ProviderSpec{
+		Value: &kruntime.RawExtension{
+			Raw: fmt.Appendf(nil, `{
+	"apiVersion": "machine.openshift.io/v1beta1",
+	"kind": "AzureMachineProviderSpec",
+	"osDisk": {
+		"diskSizeGB": 512%s
+	},
+	"vmSize": "Standard_D4s_v3",
+	"networkResourceGroup": %q,
+	"vnet": %q,
+	"subnet": %q,
+	"zone": "1"
+}`, managedDisk, networkResourceGroup, vnet, subnet),
+		},
 	}
 }
 
@@ -266,6 +439,11 @@ func createFakeClientWithError() machineclient.Interface {
 func getGivenOc(clusterid string) *api.OpenShiftCluster {
 	return &api.OpenShiftCluster{
 		ID: clusterid,
+		Properties: api.OpenShiftClusterProperties{
+			MasterProfile: api.MasterProfile{
+				SubnetID: mockMasterSubnetID,
+			},
+		},
 	}
 }
 
@@ -275,6 +453,9 @@ func getWantOc(clusID string, workerprofile []api.WorkerProfile) *api.OpenShiftC
 	return &api.OpenShiftCluster{
 		ID: clusID,
 		Properties: api.OpenShiftClusterProperties{
+			MasterProfile: api.MasterProfile{
+				SubnetID: mockMasterSubnetID,
+			},
 			WorkerProfilesStatus: workerprofile,
 		},
 	}
