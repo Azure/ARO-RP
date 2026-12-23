@@ -119,7 +119,12 @@ type Configuration struct {
 	AdoptByHive              *string `json:"clustersAdoptByHive,omitempty"`
 }
 
-// Note: if this configuration block is provided, all throughputs must be present and valid
+// minimumCosmosDBThroughput is the minimum provisioned RU/s Cosmos DB accepts.
+// Validated in (*RPConfig).validate() when Configuration.CosmosDB is non-nil.
+const minimumCosmosDBThroughput = 400
+
+// CosmosDBConfiguration holds dedicated provisioned throughput values for Cosmos DB.
+// If provided, all fields must be >= minimumCosmosDBThroughput; see (*RPConfig).validate().
 type CosmosDBConfiguration struct {
 	StandardProvisionedThroughput      int `json:"standardProvisionedThroughput,omitempty"`
 	PortalProvisionedThroughput        int `json:"portalProvisionedThroughput,omitempty"`
@@ -204,9 +209,32 @@ func (conf *RPConfig) validate() error {
 		}
 	}
 
-	if len(missingFields) == 0 {
-		return nil
+	cosmosErrors := []string{}
+	if conf.Configuration.CosmosDB != nil {
+		cv := reflect.ValueOf(*conf.Configuration.CosmosDB)
+		ct := reflect.TypeOf(*conf.Configuration.CosmosDB)
+		for i := 0; i < cv.NumField(); i++ {
+			val := int(cv.Field(i).Int())
+			if val < minimumCosmosDBThroughput {
+				jsonName := ct.Field(i).Tag.Get("json")
+				if idx := strings.Index(jsonName, ","); idx != -1 {
+					jsonName = jsonName[:idx]
+				}
+				fieldName := ct.Field(i).Name
+				cosmosErrors = append(cosmosErrors, fmt.Sprintf("%s (%s) must be at least %d, got %d", fieldName, jsonName, minimumCosmosDBThroughput, val))
+			}
+		}
 	}
 
-	return fmt.Errorf("configuration has missing fields: %s", strings.Join(missingFields, ","))
+	if len(missingFields) > 0 && len(cosmosErrors) > 0 {
+		return fmt.Errorf("configuration has missing fields: %s; cosmosDB configuration has invalid throughput fields: %s", strings.Join(missingFields, ","), strings.Join(cosmosErrors, "; "))
+	}
+	if len(missingFields) > 0 {
+		return fmt.Errorf("configuration has missing fields: %s", strings.Join(missingFields, ","))
+	}
+	if len(cosmosErrors) > 0 {
+		return fmt.Errorf("cosmosDB configuration has invalid throughput fields: %s", strings.Join(cosmosErrors, "; "))
+	}
+
+	return nil
 }
