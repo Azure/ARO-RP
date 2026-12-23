@@ -485,12 +485,15 @@ const (
 	VMSizeStandardD8sV3  VMSize = "Standard_D8s_v3"
 	VMSizeStandardD16sV3 VMSize = "Standard_D16s_v3"
 	VMSizeStandardD32sV3 VMSize = "Standard_D32s_v3"
+	VMSizeStandardD48sV3 VMSize = "Standard_D48s_v3"
+	VMSizeStandardD64sV3 VMSize = "Standard_D64s_v3"
 
 	VMSizeStandardD2sV4  VMSize = "Standard_D2s_v4"
 	VMSizeStandardD4sV4  VMSize = "Standard_D4s_v4"
 	VMSizeStandardD8sV4  VMSize = "Standard_D8s_v4"
 	VMSizeStandardD16sV4 VMSize = "Standard_D16s_v4"
 	VMSizeStandardD32sV4 VMSize = "Standard_D32s_v4"
+	VMSizeStandardD48sV4 VMSize = "Standard_D48s_v4"
 	VMSizeStandardD64sV4 VMSize = "Standard_D64s_v4"
 
 	VMSizeStandardD2sV5  VMSize = "Standard_D2s_v5"
@@ -506,6 +509,7 @@ const (
 	VMSizeStandardD8asV4  VMSize = "Standard_D8as_v4"
 	VMSizeStandardD16asV4 VMSize = "Standard_D16as_v4"
 	VMSizeStandardD32asV4 VMSize = "Standard_D32as_v4"
+	VMSizeStandardD48asV4 VMSize = "Standard_D48as_v4"
 	VMSizeStandardD64asV4 VMSize = "Standard_D64as_v4"
 	VMSizeStandardD96asV4 VMSize = "Standard_D96as_v4"
 
@@ -513,6 +517,7 @@ const (
 	VMSizeStandardD8asV5  VMSize = "Standard_D8as_v5"
 	VMSizeStandardD16asV5 VMSize = "Standard_D16as_v5"
 	VMSizeStandardD32asV5 VMSize = "Standard_D32as_v5"
+	VMSizeStandardD48asV5 VMSize = "Standard_D48as_v5"
 	VMSizeStandardD64asV5 VMSize = "Standard_D64as_v5"
 	VMSizeStandardD96asV5 VMSize = "Standard_D96as_v5"
 
@@ -660,12 +665,15 @@ var (
 	VMSizeStandardD8sV3Struct  = VMSizeStruct{CoreCount: 8, Family: standardDSv3}
 	VMSizeStandardD16sV3Struct = VMSizeStruct{CoreCount: 16, Family: standardDSv3}
 	VMSizeStandardD32sV3Struct = VMSizeStruct{CoreCount: 32, Family: standardDSv3}
+	VMSizeStandardD48sV3Struct = VMSizeStruct{CoreCount: 48, Family: standardDSv3}
+	VMSizeStandardD64sV3Struct = VMSizeStruct{CoreCount: 64, Family: standardDSv3}
 
 	VMSizeStandardD2sV4Struct  = VMSizeStruct{CoreCount: 2, Family: standardDSv4}
 	VMSizeStandardD4sV4Struct  = VMSizeStruct{CoreCount: 4, Family: standardDSv4}
 	VMSizeStandardD8sV4Struct  = VMSizeStruct{CoreCount: 8, Family: standardDSv4}
 	VMSizeStandardD16sV4Struct = VMSizeStruct{CoreCount: 16, Family: standardDSv4}
 	VMSizeStandardD32sV4Struct = VMSizeStruct{CoreCount: 32, Family: standardDSv4}
+	VMSizeStandardD48sV4Struct = VMSizeStruct{CoreCount: 48, Family: standardDSv4}
 	VMSizeStandardD64sV4Struct = VMSizeStruct{CoreCount: 64, Family: standardDSv4}
 
 	VMSizeStandardD2sV5Struct  = VMSizeStruct{CoreCount: 2, Family: standardDSv5}
@@ -681,6 +689,7 @@ var (
 	VMSizeStandardD8asV4Struct  = VMSizeStruct{CoreCount: 8, Family: standardDASv4}
 	VMSizeStandardD16asV4Struct = VMSizeStruct{CoreCount: 16, Family: standardDASv4}
 	VMSizeStandardD32asV4Struct = VMSizeStruct{CoreCount: 32, Family: standardDASv4}
+	VMSizeStandardD48asV4Struct = VMSizeStruct{CoreCount: 48, Family: standardDASv4}
 	VMSizeStandardD64asV4Struct = VMSizeStruct{CoreCount: 64, Family: standardDASv4}
 	VMSizeStandardD96asV4Struct = VMSizeStruct{CoreCount: 96, Family: standardDASv4}
 
@@ -688,6 +697,7 @@ var (
 	VMSizeStandardD8asV5Struct  = VMSizeStruct{CoreCount: 8, Family: standardDASv5}
 	VMSizeStandardD16asV5Struct = VMSizeStruct{CoreCount: 16, Family: standardDASv5}
 	VMSizeStandardD32asV5Struct = VMSizeStruct{CoreCount: 32, Family: standardDASv5}
+	VMSizeStandardD48asV5Struct = VMSizeStruct{CoreCount: 48, Family: standardDASv5}
 	VMSizeStandardD64asV5Struct = VMSizeStruct{CoreCount: 64, Family: standardDASv5}
 	VMSizeStandardD96asV5Struct = VMSizeStruct{CoreCount: 96, Family: standardDASv5}
 
