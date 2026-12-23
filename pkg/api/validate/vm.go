@@ -115,6 +115,7 @@ var supportedMasterVmSizes = map[api.VMSize]api.VMSizeStruct{
 	api.VMSizeStandardD8sV5:  api.VMSizeStandardD8sV5Struct,
 	api.VMSizeStandardD16sV5: api.VMSizeStandardD16sV5Struct,
 	api.VMSizeStandardD32sV5: api.VMSizeStandardD32sV5Struct,
+	api.VMSizeStandardD48sV5: api.VMSizeStandardD48sV5Struct,
 
 	api.VMSizeStandardD8asV4:  api.VMSizeStandardD8asV4Struct,
 	api.VMSizeStandardD16asV4: api.VMSizeStandardD16asV4Struct,
@@ -212,6 +213,7 @@ var supportedWorkerVmSizes = map[api.VMSize]api.VMSizeStruct{
 	api.VMSizeStandardD8sV5:  api.VMSizeStandardD8sV5Struct,
 	api.VMSizeStandardD16sV5: api.VMSizeStandardD16sV5Struct,
 	api.VMSizeStandardD32sV5: api.VMSizeStandardD32sV5Struct,
+	api.VMSizeStandardD48sV5: api.VMSizeStandardD48sV5Struct,
 	api.VMSizeStandardD64sV5: api.VMSizeStandardD64sV5Struct,
 	api.VMSizeStandardD96sV5: api.VMSizeStandardD96sV5Struct,
 
