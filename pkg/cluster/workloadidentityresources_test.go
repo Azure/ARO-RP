@@ -1202,7 +1202,16 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 
 			roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
 			deployments := mock_features.NewMockDeploymentsClient(controller)
+			resourceGroups := mock_features.NewMockResourceGroupsClient(controller)
 			platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
+
+			if tt.oc.ID == "" {
+				tt.oc.ID = fmt.Sprintf("/subscriptions/%s/resourceGroups/host/providers/Microsoft.RedHatOpenShift/openShiftClusters/cluster", subscriptionId)
+			}
+			resourceGroups.EXPECT().Get(gomock.Any(), clusterRGName).Return(mgmtfeatures.ResourceGroup{
+				Name:      &clusterRGName,
+				ManagedBy: &tt.oc.ID,
+			}, nil)
 
 			roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("atScope()")).Return(tt.existingRoleAssignments, nil)
 			if len(tt.wantAdded) > 0 {
@@ -1247,6 +1256,7 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 				},
 				roleAssignments:                        roleAssignments,
 				deployments:                            deployments,
+				resourceGroups:                         resourceGroups,
 				platformWorkloadIdentityRolesByVersion: platformWorkloadIdentityRolesByVersion,
 				fpServicePrincipalID:                   fpspPrincipalId,
 			}

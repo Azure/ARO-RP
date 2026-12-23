@@ -817,6 +817,9 @@ func TestPutorPatchOpenShiftClusterCreate(t *testing.T) {
 			mockProvidersValidator := mock_frontend.NewMockProvidersValidator(controller)
 			mockProvidersValidator.EXPECT().ValidateProviders(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(tt.providersValidatorError).AnyTimes()
 
+			mockManagedResourceGroupValidator := mock_frontend.NewMockManagedResourceGroupValidator(controller)
+			mockManagedResourceGroupValidator.EXPECT().ValidateManagedResourceGroup(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
 			err := ti.buildFixtures(tt.fixture)
 			if err != nil {
 				t.Fatal(err)
@@ -836,6 +839,7 @@ func TestPutorPatchOpenShiftClusterCreate(t *testing.T) {
 			f.quotaValidator = mockQuotaValidator
 			f.skuValidator = mockSkuValidator
 			f.providersValidator = mockProvidersValidator
+			f.managedResourceGroupValidator = mockManagedResourceGroupValidator
 
 			var systemDataClusterDocEnricherCalled bool
 			f.systemDataClusterDocEnricher = func(doc *api.OpenShiftClusterDocument, systemData *api.SystemData) {
@@ -1227,6 +1231,9 @@ func TestPutorPatchOpenShiftClusterUpdatePut(t *testing.T) {
 			mockProvidersValidator := mock_frontend.NewMockProvidersValidator(controller)
 			mockProvidersValidator.EXPECT().ValidateProviders(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(tt.providersValidatorError).AnyTimes()
 
+			mockManagedResourceGroupValidator := mock_frontend.NewMockManagedResourceGroupValidator(controller)
+			mockManagedResourceGroupValidator.EXPECT().ValidateManagedResourceGroup(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
 			err := ti.buildFixtures(tt.fixture)
 			if err != nil {
 				t.Fatal(err)
@@ -1242,6 +1249,7 @@ func TestPutorPatchOpenShiftClusterUpdatePut(t *testing.T) {
 			f.quotaValidator = mockQuotaValidator
 			f.skuValidator = mockSkuValidator
 			f.providersValidator = mockProvidersValidator
+			f.managedResourceGroupValidator = mockManagedResourceGroupValidator
 
 			var systemDataClusterDocEnricherCalled bool
 			f.systemDataClusterDocEnricher = func(doc *api.OpenShiftClusterDocument, systemData *api.SystemData) {
@@ -1725,6 +1733,9 @@ func TestPutorPatchOpenShiftClusterUpdatePatch(t *testing.T) {
 			mockProvidersValidator := mock_frontend.NewMockProvidersValidator(controller)
 			mockProvidersValidator.EXPECT().ValidateProviders(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(tt.providersValidatorError).AnyTimes()
 
+			mockManagedResourceGroupValidator := mock_frontend.NewMockManagedResourceGroupValidator(controller)
+			mockManagedResourceGroupValidator.EXPECT().ValidateManagedResourceGroup(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
 			err := ti.buildFixtures(tt.fixture)
 			if err != nil {
 				t.Fatal(err)
@@ -1740,6 +1751,7 @@ func TestPutorPatchOpenShiftClusterUpdatePatch(t *testing.T) {
 			f.quotaValidator = mockQuotaValidator
 			f.skuValidator = mockSkuValidator
 			f.providersValidator = mockProvidersValidator
+			f.managedResourceGroupValidator = mockManagedResourceGroupValidator
 
 			var systemDataClusterDocEnricherCalled bool
 			f.systemDataClusterDocEnricher = func(doc *api.OpenShiftClusterDocument, systemData *api.SystemData) {

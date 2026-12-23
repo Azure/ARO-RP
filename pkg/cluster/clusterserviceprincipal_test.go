@@ -44,6 +44,7 @@ func TestCreateOrUpdateClusterServicePrincipalRBAC(t *testing.T) {
 	ctx := context.Background()
 	clusterRGName := "test-cluster"
 	resourceGroupID := fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName)
+	clusterID := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/host/providers/Microsoft.RedHatOpenShift/openShiftClusters/cluster"
 	assignmentName := "assignment"
 
 	_, log := testlog.LogForTesting(t)
@@ -51,6 +52,7 @@ func TestCreateOrUpdateClusterServicePrincipalRBAC(t *testing.T) {
 		log: log,
 		doc: &api.OpenShiftClusterDocument{
 			OpenShiftCluster: &api.OpenShiftCluster{
+				ID: clusterID,
 				Properties: api.OpenShiftClusterProperties{
 					ClusterProfile: api.ClusterProfile{
 						ResourceGroupID: resourceGroupID,
@@ -147,6 +149,11 @@ func TestCreateOrUpdateClusterServicePrincipalRBAC(t *testing.T) {
 			roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
 			roleDefinitions := mock_authorization.NewMockRoleDefinitionsClient(controller)
 			deployments := mock_features.NewMockDeploymentsClient(controller)
+			resourceGroups := mock_features.NewMockResourceGroupsClient(controller)
+			resourceGroups.EXPECT().Get(gomock.Any(), clusterRGName).Return(mgmtfeatures.ResourceGroup{
+				Name:      &clusterRGName,
+				ManagedBy: &clusterID,
+			}, nil)
 
 			if tt.mocksDeployment != nil {
 				tt.mocksDeployment(deployments)
@@ -159,6 +166,7 @@ func TestCreateOrUpdateClusterServicePrincipalRBAC(t *testing.T) {
 			m.roleAssignments = roleAssignments
 			m.roleDefinitions = roleDefinitions
 			m.deployments = deployments
+			m.resourceGroups = resourceGroups
 
 			err := m.createOrUpdateClusterServicePrincipalRBAC(ctx)
 			if err != nil {
