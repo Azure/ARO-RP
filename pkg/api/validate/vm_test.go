@@ -125,6 +125,52 @@ func TestVMSizeIsValid(t *testing.T) {
 	}
 }
 
+func TestVMSizeFromNameD48AndD64sV3(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		vmSize api.VMSize
+		want   api.VMSizeStruct
+	}{
+		{
+			name:   "Standard_D48s_v3",
+			vmSize: api.VMSizeStandardD48sV3,
+			want:   api.VMSizeStruct{CoreCount: 48, Family: "standardDSv3Family"},
+		},
+		{
+			name:   "Standard_D64s_v3",
+			vmSize: api.VMSizeStandardD64sV3,
+			want:   api.VMSizeStruct{CoreCount: 64, Family: "standardDSv3Family"},
+		},
+		{
+			name:   "Standard_D48s_v4",
+			vmSize: api.VMSizeStandardD48sV4,
+			want:   api.VMSizeStruct{CoreCount: 48, Family: "standardDSv4Family"},
+		},
+		{
+			name:   "Standard_D48as_v4",
+			vmSize: api.VMSizeStandardD48asV4,
+			want:   api.VMSizeStruct{CoreCount: 48, Family: "standardDASv4Family"},
+		},
+		{
+			name:   "Standard_D48as_v5",
+			vmSize: api.VMSizeStandardD48asV5,
+			want:   api.VMSizeStruct{CoreCount: 48, Family: "standardDASv5Family"},
+		},
+		{
+			name:   "Standard_D48ds_v5",
+			vmSize: api.VMSizeStandardD48dsV5,
+			want:   api.VMSizeStruct{CoreCount: 48, Family: "standardDDSv5Family"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := VMSizeFromName(tt.vmSize)
+			if !ok || got != tt.want {
+				t.Errorf("VMSizeFromName(%s) = (%+v, %t), want (%+v, true)", tt.vmSize, got, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestVMSizeIsValidForVersion(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
@@ -538,6 +584,102 @@ func TestVMSizeIsValidForVersion(t *testing.T) {
 			desiredResult:     VMValidityOK,
 		},
 		// Test existing VM sizes still work with version validation
+		{
+			name:              "Standard_D48s_v3 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48sV3,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48s_v3 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48sV3,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D64s_v3 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD64sV3,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D64s_v3 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD64sV3,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48s_v4 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48sV4,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48s_v4 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48sV4,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48ds_v5 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48dsV5,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48ds_v5 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48dsV5,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48as_v4 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48asV4,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48as_v4 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48asV4,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48as_v5 is valid for 4.18 master",
+			vmSize:            api.VMSizeStandardD48asV5,
+			requireD2sWorkers: false,
+			isMaster:          true,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
+		{
+			name:              "Standard_D48as_v5 is valid for 4.18 worker",
+			vmSize:            api.VMSizeStandardD48asV5,
+			requireD2sWorkers: false,
+			isMaster:          false,
+			version:           "4.18.0",
+			desiredResult:     VMValidityOK,
+		},
 		{
 			name:              "Standard_D8s_v5 is valid for any version as master",
 			vmSize:            api.VMSizeStandardD8sV5,

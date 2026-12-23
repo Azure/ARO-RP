@@ -286,11 +286,14 @@ const (
 	VMSizeStandardD8sV3  VMSize = "Standard_D8s_v3"
 	VMSizeStandardD16sV3 VMSize = "Standard_D16s_v3"
 	VMSizeStandardD32sV3 VMSize = "Standard_D32s_v3"
+	VMSizeStandardD48sV3 VMSize = "Standard_D48s_v3"
+	VMSizeStandardD64sV3 VMSize = "Standard_D64s_v3"
 
 	VMSizeStandardD4sV4  VMSize = "Standard_D4s_v4"
 	VMSizeStandardD8sV4  VMSize = "Standard_D8s_v4"
 	VMSizeStandardD16sV4 VMSize = "Standard_D16s_v4"
 	VMSizeStandardD32sV4 VMSize = "Standard_D32s_v4"
+	VMSizeStandardD48sV4 VMSize = "Standard_D48s_v4"
 	VMSizeStandardD64sV4 VMSize = "Standard_D64s_v4"
 
 	VMSizeStandardD4sV5  VMSize = "Standard_D4s_v5"
@@ -305,6 +308,7 @@ const (
 	VMSizeStandardD8asV4  VMSize = "Standard_D8as_v4"
 	VMSizeStandardD16asV4 VMSize = "Standard_D16as_v4"
 	VMSizeStandardD32asV4 VMSize = "Standard_D32as_v4"
+	VMSizeStandardD48asV4 VMSize = "Standard_D48as_v4"
 	VMSizeStandardD64asV4 VMSize = "Standard_D64as_v4"
 	VMSizeStandardD96asV4 VMSize = "Standard_D96as_v4"
 
@@ -312,6 +316,7 @@ const (
 	VMSizeStandardD8asV5  VMSize = "Standard_D8as_v5"
 	VMSizeStandardD16asV5 VMSize = "Standard_D16as_v5"
 	VMSizeStandardD32asV5 VMSize = "Standard_D32as_v5"
+	VMSizeStandardD48asV5 VMSize = "Standard_D48as_v5"
 	VMSizeStandardD64asV5 VMSize = "Standard_D64as_v5"
 	VMSizeStandardD96asV5 VMSize = "Standard_D96as_v5"
 
