@@ -22,6 +22,7 @@ import (
 	sdkmsi "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
+	mgmtauthorization "github.com/Azure/azure-sdk-for-go/services/preview/authorization/mgmt/2018-09-01-preview/authorization"
 	mgmtfeatures "github.com/Azure/azure-sdk-for-go/services/resources/mgmt/2019-07-01/features"
 	"github.com/Azure/go-autorest/autorest"
 	"github.com/Azure/go-autorest/autorest/azure"
@@ -32,6 +33,7 @@ import (
 	mock_armmsi "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/armmsi"
 	mock_armnetwork "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/armnetwork"
 	mock_azsecrets "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/azuresdk/azsecrets"
+	mock_authorization "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/mgmt/authorization"
 	mock_features "github.com/Azure/ARO-RP/pkg/util/mocks/azureclient/mgmt/features"
 	mock_env "github.com/Azure/ARO-RP/pkg/util/mocks/env"
 	mock_msidataplane "github.com/Azure/ARO-RP/pkg/util/mocks/msidataplane"
@@ -225,6 +227,82 @@ func TestShouldDeleteResourceGroup(t *testing.T) {
 			}
 
 			utilerror.AssertErrorMessage(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestDeleteManagedResourceGroupRBAC(t *testing.T) {
+	ctx := context.Background()
+	subscription := "00000000-0000-0000-0000-000000000000"
+	clusterResourceId := fmt.Sprintf("/subscriptions/%s/resourceGroups/host/providers/Microsoft.RedHatOpenShift/openShiftClusters/cluster", subscription)
+	victimManagedBy := fmt.Sprintf("/subscriptions/%s/resourceGroups/host/providers/Microsoft.RedHatOpenShift/openShiftClusters/victim", subscription)
+	managedRGName := "managed-rg"
+	resourceGroupID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", subscription, managedRGName)
+	assignmentName := "assignment"
+
+	for _, tt := range []struct {
+		name             string
+		managedBy        *string
+		expectRBACDelete bool
+	}{
+		{
+			name:             "skips RBAC delete when managedBy does not match cluster",
+			managedBy:        &victimManagedBy,
+			expectRBACDelete: false,
+		},
+		{
+			name:             "deletes RBAC when managedBy matches cluster",
+			managedBy:        &clusterResourceId,
+			expectRBACDelete: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+
+			resourceGroups := mock_features.NewMockResourceGroupsClient(controller)
+			resourceGroups.EXPECT().Get(gomock.Any(), managedRGName).Return(mgmtfeatures.ResourceGroup{
+				Name:      &managedRGName,
+				ManagedBy: tt.managedBy,
+			}, nil)
+
+			roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
+			roleDefinitions := mock_authorization.NewMockRoleDefinitionsClient(controller)
+			if tt.expectRBACDelete {
+				roleAssignments.EXPECT().ListForResourceGroup(gomock.Any(), managedRGName, "").Return([]mgmtauthorization.RoleAssignment{
+					{
+						Name: &assignmentName,
+						RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+							Scope:            &resourceGroupID,
+							RoleDefinitionID: new("/subscriptions/" + subscription + "/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"),
+						},
+					},
+				}, nil)
+				roleAssignments.EXPECT().Delete(gomock.Any(), resourceGroupID, assignmentName)
+				roleDefinitions.EXPECT().List(gomock.Any(), resourceGroupID, "").Return(nil, nil)
+			}
+
+			_, log := testlog.LogForTesting(t)
+			m := &manager{
+				log: log,
+				doc: &api.OpenShiftClusterDocument{
+					OpenShiftCluster: &api.OpenShiftCluster{
+						ID: clusterResourceId,
+						Properties: api.OpenShiftClusterProperties{
+							ClusterProfile: api.ClusterProfile{
+								ResourceGroupID: resourceGroupID,
+							},
+						},
+					},
+				},
+				resourceGroups:  resourceGroups,
+				roleAssignments: roleAssignments,
+				roleDefinitions: roleDefinitions,
+			}
+
+			err := m.deleteManagedResourceGroupRBAC(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }

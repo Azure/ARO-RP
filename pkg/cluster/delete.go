@@ -295,6 +295,32 @@ func deleteByIdCloudError(err error) error {
 	return err
 }
 
+// deleteManagedResourceGroupRBAC removes role assignments and definitions on
+// the managed resource group only when this cluster owns that group
+// (managedBy). Skipping this ownership check allowed a failed create that
+// referenced another cluster's managed group to wipe the victim's
+// workload-identity RBAC on delete (MSRC-218050).
+func (m *manager) deleteManagedResourceGroupRBAC(ctx context.Context) error {
+	resourceGroup := stringutils.LastTokenByte(m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID, '/')
+	shouldDeleteManagedRG, err := m.shouldDeleteResourceGroup(ctx, resourceGroup)
+	if err != nil {
+		return err
+	}
+	if !shouldDeleteManagedRG {
+		m.log.Printf("skipping role assignment and definition deletion; managed resource group not owned by cluster")
+		return nil
+	}
+
+	m.log.Printf("deleting role assignments")
+	err = m.deleteRoleAssignments(ctx)
+	if err != nil {
+		return err
+	}
+
+	m.log.Printf("deleting role definition")
+	return m.deleteRoleDefinition(ctx)
+}
+
 func (m *manager) deleteRoleAssignments(ctx context.Context) error {
 	resourceGroupID := m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID
 	resourceGroup := stringutils.LastTokenByte(m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID, '/')
@@ -563,14 +589,7 @@ func (m *manager) Delete(ctx context.Context) error {
 		}
 	}
 
-	m.log.Printf("deleting role assignments")
-	err = m.deleteRoleAssignments(ctx)
-	if err != nil {
-		return err
-	}
-
-	m.log.Printf("deleting role definition")
-	err = m.deleteRoleDefinition(ctx)
+	err = m.deleteManagedResourceGroupRBAC(ctx)
 	if err != nil {
 		return err
 	}

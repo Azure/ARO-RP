@@ -184,6 +184,15 @@ func (m *manager) ensurePlatformWorkloadIdentityRBAC(ctx context.Context) error 
 	resourceGroupID := m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID
 	resourceGroup := stringutils.LastTokenByte(resourceGroupID, '/')
 
+	ownsManagedRG, err := m.shouldDeleteResourceGroup(ctx, resourceGroup)
+	if err != nil {
+		return err
+	}
+	if !ownsManagedRG {
+		m.log.Printf("skipping platform workload identity RBAC update; managed resource group not owned by cluster")
+		return nil
+	}
+
 	toDelete := map[string]mgmtauthorization.RoleAssignment{}
 	var toAdd []*arm.Resource
 	currentClusterIdentities := map[string]struct{}{strings.ToLower(m.fpServicePrincipalID): {}}

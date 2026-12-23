@@ -30,6 +30,15 @@ func (m *manager) createOrUpdateClusterServicePrincipalRBAC(ctx context.Context)
 	resourceGroup := stringutils.LastTokenByte(resourceGroupID, '/')
 	clusterSPObjectID := m.doc.OpenShiftCluster.Properties.ServicePrincipalProfile.SPObjectID
 
+	ownsManagedRG, err := m.shouldDeleteResourceGroup(ctx, resourceGroup)
+	if err != nil {
+		return err
+	}
+	if !ownsManagedRG {
+		m.log.Printf("skipping cluster service principal RBAC update; managed resource group not owned by cluster")
+		return nil
+	}
+
 	roleAssignments, err := m.roleAssignments.ListForResourceGroup(ctx, resourceGroup, "")
 	if err != nil {
 		return err

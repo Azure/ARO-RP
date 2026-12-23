@@ -109,10 +109,11 @@ type frontend struct {
 	azureActionsFactory   azureActionsFactory
 	appLensActionsFactory appLensActionsFactory
 
-	skuValidator       SkuValidator
-	quotaValidator     QuotaValidator
-	providersValidator ProvidersValidator
-	featuresValidator  FeaturesValidator
+	skuValidator                  SkuValidator
+	quotaValidator                QuotaValidator
+	providersValidator            ProvidersValidator
+	featuresValidator             FeaturesValidator
+	managedResourceGroupValidator ManagedResourceGroupValidator
 
 	clusterEnricher clusterdata.BestEffortEnricher
 
@@ -201,10 +202,11 @@ func NewFrontend(ctx context.Context,
 		azureActionsFactory:   azureActionsFactory,
 		appLensActionsFactory: appLensActionsFactory,
 
-		quotaValidator:     quotaValidator{},
-		skuValidator:       skuValidator{log: baseLog},
-		providersValidator: providersValidator{},
-		featuresValidator:  featuresValidator{},
+		quotaValidator:                quotaValidator{},
+		skuValidator:                  skuValidator{log: baseLog},
+		providersValidator:            providersValidator{},
+		featuresValidator:             featuresValidator{},
+		managedResourceGroupValidator: managedResourceGroupValidator{},
 
 		clusterEnricher: enricher,
 
