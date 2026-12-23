@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -23,6 +24,8 @@ import (
 	operatorclient "github.com/openshift/client-go/operator/clientset/versioned"
 
 	"github.com/Azure/ARO-RP/pkg/api"
+	apisubnet "github.com/Azure/ARO-RP/pkg/api/util/subnet"
+	"github.com/Azure/ARO-RP/pkg/api/validate"
 	_ "github.com/Azure/ARO-RP/pkg/util/scheme"
 )
 
@@ -50,6 +53,17 @@ func (ce machineClientEnricher) Enrich(
 	if err != nil {
 		return err
 	}
+
+	if !validate.RxSubnetID.MatchString(oc.Properties.MasterProfile.SubnetID) {
+		return fmt.Errorf("invalid master subnet ID %q", oc.Properties.MasterProfile.SubnetID)
+	}
+
+	masterVnetID, masterSubnetName, err := apisubnet.Split(oc.Properties.MasterProfile.SubnetID)
+	if err != nil {
+		return fmt.Errorf("parsing master subnet ID: %w", err)
+	}
+
+	masterDiskEncryptionSetID := oc.Properties.MasterProfile.DiskEncryptionSetID
 
 	workerProfiles := make([]api.WorkerProfile, len(machinesets.Items))
 	for i, machineset := range machinesets.Items {
@@ -79,12 +93,23 @@ func (ce machineClientEnricher) Enrich(
 			continue
 		}
 
-		workerProfiles[i].VMSize = api.VMSize(machineProviderSpec.VMSize)
-		workerProfiles[i].DiskSizeGB = int(machineProviderSpec.OSDisk.DiskSizeGB)
-		workerProfiles[i].SubnetID = fmt.Sprintf(
+		subnetID := fmt.Sprintf(
 			"/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Network/virtualNetworks/%s/subnets/%s",
 			r.SubscriptionID, machineProviderSpec.NetworkResourceGroup, machineProviderSpec.Vnet, machineProviderSpec.Subnet,
 		)
+		if !enrichedSubnetIDIsValid(subnetID, r.SubscriptionID, masterVnetID, masterSubnetName) {
+			log.Warnf("ignoring machine set %q with invalid enriched worker subnet ID %q", machineset.Name, subnetID)
+			continue
+		}
+
+		diskEncryptionSetID := ""
+		if machineProviderSpec.OSDisk.ManagedDisk.DiskEncryptionSet != nil {
+			diskEncryptionSetID = machineProviderSpec.OSDisk.ManagedDisk.DiskEncryptionSet.ID
+		}
+		if !enrichedDiskEncryptionSetIDIsValid(diskEncryptionSetID, r.SubscriptionID, masterDiskEncryptionSetID) {
+			log.Warnf("ignoring machine set %q with invalid enriched worker disk encryption set ID %q", machineset.Name, diskEncryptionSetID)
+			continue
+		}
 
 		encryptionAtHost := api.EncryptionAtHostDisabled
 		if machineProviderSpec.SecurityProfile != nil &&
@@ -93,11 +118,11 @@ func (ce machineClientEnricher) Enrich(
 			encryptionAtHost = api.EncryptionAtHostEnabled
 		}
 
+		workerProfiles[i].VMSize = api.VMSize(machineProviderSpec.VMSize)
+		workerProfiles[i].DiskSizeGB = int(machineProviderSpec.OSDisk.DiskSizeGB)
+		workerProfiles[i].SubnetID = subnetID
 		workerProfiles[i].EncryptionAtHost = encryptionAtHost
-
-		if machineProviderSpec.OSDisk.ManagedDisk.DiskEncryptionSet != nil {
-			workerProfiles[i].DiskEncryptionSetID = machineProviderSpec.OSDisk.ManagedDisk.DiskEncryptionSet.ID
-		}
+		workerProfiles[i].DiskEncryptionSetID = diskEncryptionSetID
 	}
 
 	sort.Slice(workerProfiles, func(i, j int) bool { return workerProfiles[i].Name < workerProfiles[j].Name })
@@ -107,6 +132,47 @@ func (ce machineClientEnricher) Enrich(
 
 	oc.Properties.WorkerProfilesStatus = workerProfiles
 	return nil
+}
+
+func enrichedSubnetIDIsValid(subnetID, subscriptionID, masterVnetID, masterSubnetName string) bool {
+	if !validate.RxSubnetID.MatchString(subnetID) {
+		return false
+	}
+
+	r, err := azure.ParseResourceID(subnetID)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(r.SubscriptionID, subscriptionID) {
+		return false
+	}
+
+	workerVnetID, workerSubnetName, err := apisubnet.Split(subnetID)
+	if err != nil {
+		return false
+	}
+
+	return strings.EqualFold(workerVnetID, masterVnetID) &&
+		!strings.EqualFold(workerSubnetName, masterSubnetName)
+}
+
+func enrichedDiskEncryptionSetIDIsValid(diskEncryptionSetID, subscriptionID, masterDiskEncryptionSetID string) bool {
+	if !strings.EqualFold(diskEncryptionSetID, masterDiskEncryptionSetID) {
+		return false
+	}
+	if diskEncryptionSetID == "" {
+		return true
+	}
+	if !validate.RxDiskEncryptionSetID.MatchString(diskEncryptionSetID) {
+		return false
+	}
+
+	r, err := azure.ParseResourceID(diskEncryptionSetID)
+	if err != nil {
+		return false
+	}
+
+	return strings.EqualFold(r.SubscriptionID, subscriptionID)
 }
 
 // Azure availability zones are expected to be strings despite being numeric.

@@ -115,21 +115,33 @@ func ensureAccessTokenClaims(ctx context.Context, spTokenCredential azcore.Token
 		"The Azure Red Hat Openshift resource provider service principal has been removed from your tenant. To restore, please unregister and then re-register the Azure Red Hat OpenShift resource provider.")
 }
 
-// Dynamic validates an OpenShift cluster
-func (dv *openShiftClusterDynamicValidator) Dynamic(ctx context.Context) error {
-	// Get all subnets
+func workerSubnets(ocp api.OpenShiftClusterProperties) []dynamic.Subnet {
 	subnets := []dynamic.Subnet{{
-		ID:   dv.oc.Properties.MasterProfile.SubnetID,
+		ID:   ocp.MasterProfile.SubnetID,
 		Path: "properties.masterProfile.subnetId",
 	}}
 
-	workerProfiles, propertyName := api.GetEnrichedWorkerProfiles(dv.oc.Properties)
+	workerProfiles, propertyName := api.GetEnrichedWorkerProfiles(ocp)
 	for i, wp := range workerProfiles {
+		// MachineSets with no ready replicas are represented in enriched
+		// status with an empty SubnetID. They are not Azure resources to
+		// validate and must not be sent to ARM.
+		if wp.SubnetID == "" {
+			continue
+		}
+
 		subnets = append(subnets, dynamic.Subnet{
 			ID:   wp.SubnetID,
 			Path: fmt.Sprintf("properties.%s[%d].subnetId", propertyName, i),
 		})
 	}
+
+	return subnets
+}
+
+// Dynamic validates an OpenShift cluster
+func (dv *openShiftClusterDynamicValidator) Dynamic(ctx context.Context) error {
+	subnets := workerSubnets(dv.oc.Properties)
 
 	tenantID := dv.subscriptionDoc.Subscription.Properties.TenantID
 	fpClientCred, err := dv.env.FPNewClientCertificateCredential(tenantID, nil)

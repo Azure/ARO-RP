@@ -161,12 +161,22 @@ func (f *frontend) _putOrPatchOpenShiftCluster(ctx context.Context, log *logrus.
 		}
 	}
 
-	// If Put or Patch is executed we will enrich document with cluster data.
+	// Keep the immutable WorkerProfiles separate from best-effort cluster
+	// enrichment. WorkerProfilesStatus is response-only data and must not be
+	// converted back into the customer request or persisted by PUT/PATCH.
+	var originalWorkerProfiles []api.WorkerProfile
 	if !isCreate {
+		originalWorkerProfiles = doc.OpenShiftCluster.Properties.WorkerProfiles
+		doc.OpenShiftCluster.Properties.WorkerProfilesStatus = nil
+
 		timeoutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 
 		f.clusterEnricher.Enrich(timeoutCtx, log, doc.OpenShiftCluster)
+
+		// Legacy converters substitute WorkerProfilesStatus into WorkerProfiles.
+		// Keep status out of the request conversion and validation.
+		doc.OpenShiftCluster.Properties.WorkerProfilesStatus = nil
 	}
 
 	var ext any
@@ -290,6 +300,11 @@ func (f *frontend) _putOrPatchOpenShiftCluster(ctx context.Context, log *logrus.
 	oldID, oldName, oldType, oldSystemData := doc.OpenShiftCluster.ID, doc.OpenShiftCluster.Name, doc.OpenShiftCluster.Type, doc.OpenShiftCluster.SystemData
 	putOrPatchClusterParameters.converter.ToInternal(ext, doc.OpenShiftCluster)
 	doc.OpenShiftCluster.ID, doc.OpenShiftCluster.Name, doc.OpenShiftCluster.Type, doc.OpenShiftCluster.SystemData = oldID, oldName, oldType, oldSystemData
+
+	if !isCreate {
+		doc.OpenShiftCluster.Properties.WorkerProfiles = originalWorkerProfiles
+		doc.OpenShiftCluster.Properties.WorkerProfilesStatus = nil
+	}
 
 	// This will update systemData from the values in the header. Old values, which
 	// is not provided in the header must be preserved

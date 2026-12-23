@@ -13,10 +13,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	"go.uber.org/mock/gomock"
 
 	"github.com/Azure/ARO-RP/pkg/api"
 	"github.com/Azure/ARO-RP/pkg/api/admin"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20191231preview"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20200430"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20210901preview"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20220401"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20220904"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20230401"
+	_ "github.com/Azure/ARO-RP/pkg/api/v20230701preview"
 	v20250725 "github.com/Azure/ARO-RP/pkg/api/v20250725"
 	"github.com/Azure/ARO-RP/pkg/api/v20250725/generated"
 	"github.com/Azure/ARO-RP/pkg/frontend/middleware"
@@ -952,6 +960,16 @@ func TestPutorPatchOpenShiftClusterUpdatePut(t *testing.T) {
 				doc := getExistingServicePrincipalOpenShiftClusterDocument(api.ProvisioningStateSucceeded, "", "")
 				doc.OpenShiftCluster.Tags = map[string]string{"tag": "will-not-be-kept"}
 				doc.OpenShiftCluster.SystemData = mockSystemDataAPI
+				doc.OpenShiftCluster.Properties.WorkerProfilesStatus = []api.WorkerProfile{
+					{
+						Name:             "worker-tainted",
+						VMSize:           api.VMSize(mockVMSize),
+						DiskSizeGB:       128,
+						EncryptionAtHost: api.EncryptionAtHostDisabled,
+						SubnetID:         mockWorkerSubnetID,
+						Count:            1,
+					},
+				}
 				f.AddOpenShiftClusterDocuments(doc)
 			},
 			wantSystemDataEnriched: true,
@@ -1817,6 +1835,132 @@ func TestPutorPatchOpenShiftClusterUpdatePatch(t *testing.T) {
 	}
 }
 
+type fixedWorkerProfilesStatusEnricher struct{}
+
+func (fixedWorkerProfilesStatusEnricher) Enrich(_ context.Context, _ *logrus.Entry, ocs ...*api.OpenShiftCluster) {
+	for _, oc := range ocs {
+		oc.Properties.WorkerProfilesStatus = fixedWorkerProfilesStatusEnricher{}.workerProfilesStatus()
+	}
+}
+
+func (fixedWorkerProfilesStatusEnricher) workerProfilesStatus() []api.WorkerProfile {
+	return []api.WorkerProfile{
+		{
+			Name:             "worker-live",
+			VMSize:           api.VMSize(mockVMSize),
+			DiskSizeGB:       256,
+			EncryptionAtHost: api.EncryptionAtHostDisabled,
+			SubnetID:         mockWorkerSubnetID,
+			Count:            4,
+		},
+	}
+}
+
+func TestPatchPreservesWorkerProfilesAndDoesNotPersistStatus(t *testing.T) {
+	ctx := context.Background()
+
+	for _, apiVersion := range []string{
+		defaultAPIVersion,
+		"2019-12-31-preview",
+		"2020-04-30",
+		"2021-09-01-preview",
+		"2022-04-01",
+		"2022-09-04",
+		"2023-04-01",
+		"2023-07-01-preview",
+	} {
+		t.Run(apiVersion, func(t *testing.T) {
+			ti := newTestInfra(t).
+				WithOpenShiftClusters().
+				WithSubscriptions().
+				WithAsyncOperations().
+				WithOpenShiftVersions()
+			defer ti.done()
+
+			err := ti.buildFixtures(func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(mockSubscriptionDocument)
+				doc := newPatchDocument(apiVersion, api.ProvisioningStateSucceeded, "", "")
+				doc.OpenShiftCluster.Properties.WorkerProfilesStatus = []api.WorkerProfile{
+					{
+						Name:             "worker-tainted",
+						VMSize:           api.VMSize(mockVMSize),
+						DiskSizeGB:       128,
+						EncryptionAtHost: api.EncryptionAtHostDisabled,
+						SubnetID:         "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/other-rg/providers/Microsoft.Network/virtualNetworks/other-vnet/subnets/attacker",
+						Count:            1,
+					},
+				}
+				f.AddOpenShiftClusterDocuments(doc)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			f, err := NewFrontend(ctx, ti.auditLog, ti.log, ti.otelAudit, ti.env, ti.dbGroup, api.APIs, &noop.Noop{}, &noop.Noop{}, nil, nil, nil, nil, nil, nil, fixedWorkerProfilesStatusEnricher{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.bucketAllocator = bucket.Fixed(1)
+			f.now = func() time.Time { return mockCurrentTime }
+			f.systemDataClusterDocEnricher = func(*api.OpenShiftClusterDocument, *api.SystemData) {}
+
+			ti.Run(f)
+
+			resp, b, err := ti.request(http.MethodPatch,
+				"https://server"+mockResourceID+"?api-version="+apiVersion,
+				http.Header{"Content-Type": []string{"application/json"}},
+				map[string]any{"tags": map[string]string{"env": "sentinel"}},
+			)
+			if err != nil {
+				t.Fatal(err, string(b))
+			}
+
+			expectedDocument := newPatchDocument(apiVersion, api.ProvisioningStateUpdating, api.ProvisioningStateSucceeded, "")
+			expectedDocument.OpenShiftCluster.Tags = map[string]string{"env": "sentinel"}
+			expectedDocument.OpenShiftCluster.Properties.WorkerProfilesStatus = nil
+			if apiVersion == defaultAPIVersion || apiVersion == "2023-07-01-preview" {
+				expectedDocument.OpenShiftCluster.Properties.NetworkProfile.LoadBalancerProfile.EffectiveOutboundIPs = []api.EffectiveOutboundIP{}
+			}
+
+			responseDocument := newPatchDocument(apiVersion, api.ProvisioningStateUpdating, api.ProvisioningStateSucceeded, "")
+			responseDocument.OpenShiftCluster.Tags = map[string]string{"env": "sentinel"}
+			responseDocument.OpenShiftCluster.Properties.WorkerProfilesStatus = nil
+			responseDocument.OpenShiftCluster.Properties.ClusterProfile.PullSecret = ""
+			responseDocument.OpenShiftCluster.Properties.ServicePrincipalProfile.ClientSecret = ""
+			responseDocument.OpenShiftCluster.Properties.ClusterProfile.BoundServiceAccountSigningKey = nil
+			if apiVersion == defaultAPIVersion {
+				responseDocument.OpenShiftCluster.Properties.NetworkProfile.LoadBalancerProfile.EffectiveOutboundIPs = []api.EffectiveOutboundIP{}
+			}
+
+			err = validateResponse(resp, b, http.StatusOK, "", api.APIs[apiVersion].OpenShiftClusterConverter.ToExternal(responseDocument.OpenShiftCluster))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.HasPrefix(resp.Header.Get("Azure-AsyncOperation"), fmt.Sprintf("https://localhost:8443/subscriptions/%s/providers/microsoft.redhatopenshift/locations/%s/operationsstatus/", mockGuid, ti.env.Location())) {
+				t.Error(resp.Header.Get("Azure-AsyncOperation"))
+			}
+
+			ti.checker.AddAsyncOperationDocuments(getAsynchronousOperationDocument(api.ProvisioningStateUpdating, api.ProvisioningStateUpdating))
+			ti.checker.AddOpenShiftClusterDocuments(expectedDocument)
+			for _, err := range ti.checker.CheckOpenShiftClusters(ti.openShiftClustersClient) {
+				t.Error(err)
+			}
+			for _, err := range ti.checker.CheckAsyncOperations(ti.asyncOperationsClient) {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func newPatchDocument(apiVersion string, provisioningState, lastProvisioningState, failedProvisioningState api.ProvisioningState) *api.OpenShiftClusterDocument {
+	doc := getExistingServicePrincipalOpenShiftClusterDocument(provisioningState, lastProvisioningState, failedProvisioningState)
+	if apiVersion == "2021-09-01-preview" {
+		doc.OpenShiftCluster.Properties.NetworkProfile.SoftwareDefinedNetwork = api.SoftwareDefinedNetworkOVNKubernetes
+	}
+	return doc
+}
+
 func TestPutorPatchOpenShiftClusterAdminAPI(t *testing.T) {
 	ctx := context.Background()
 	getAdminPlatformWorkloadIdentityProfile := func() map[string]admin.PlatformWorkloadIdentity {
@@ -1960,7 +2104,18 @@ func TestPutorPatchOpenShiftClusterAdminAPI(t *testing.T) {
 			},
 			fixture: func(f *testdatabase.Fixture) {
 				f.AddSubscriptionDocuments(mockSubscriptionDocument)
-				f.AddOpenShiftClusterDocuments(getAdminServicePrincipalOpenShiftClusterDocument(api.ProvisioningStateSucceeded, "", ""))
+				doc := getAdminServicePrincipalOpenShiftClusterDocument(api.ProvisioningStateSucceeded, "", "")
+				doc.OpenShiftCluster.Properties.WorkerProfilesStatus = []api.WorkerProfile{
+					{
+						Name:             "worker-tainted",
+						VMSize:           api.VMSize(mockVMSize),
+						DiskSizeGB:       128,
+						EncryptionAtHost: api.EncryptionAtHostDisabled,
+						SubnetID:         mockWorkerSubnetID,
+						Count:            1,
+					},
+				}
+				f.AddOpenShiftClusterDocuments(doc)
 			},
 			wantSystemDataEnriched: true,
 			wantDocuments: func(checker *testdatabase.Checker) {
