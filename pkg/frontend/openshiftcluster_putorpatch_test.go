@@ -911,6 +911,122 @@ func TestPutorPatchOpenShiftClusterCreate(t *testing.T) {
 	}
 }
 
+// TestPutOpenShiftClusterCreateNonCanonicalPath asserts that creating a
+// cluster through a non-canonical request target works and records the
+// canonical resource ID.
+//
+// The resource ID of a new cluster is derived from ContextKeyOriginalPath,
+// which Lowercase captures so that the ID keeps the caller's casing. The
+// static validator then compares that ID against r.URL.Path, which CleanPath
+// has normalised -- so the captured path has to be normalised too, or a
+// request whose target is not already canonical fails the comparison.
+//
+// The body deliberately carries neither id nor name: both are read-only, ARM
+// clients routinely omit them, and with them set the resource name check
+// fails first and hides the ID comparison.
+func TestPutOpenShiftClusterCreateNonCanonicalPath(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tt := range []struct {
+		name string
+		// suffix is appended to the canonical resource path.
+		suffix string
+	}{
+		{name: "canonical path"},
+		{name: "trailing slash", suffix: "/"},
+		{name: "dot segment", suffix: "/."},
+		{name: "doubled slash", suffix: "//"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ti := newTestInfra(t).
+				WithOpenShiftClusters().
+				WithSubscriptions().
+				WithAsyncOperations().
+				WithOpenShiftVersions()
+			defer ti.done()
+
+			controller := gomock.NewController(t)
+
+			mockQuotaValidator := mock_frontend.NewMockQuotaValidator(controller)
+			mockQuotaValidator.EXPECT().ValidateQuota(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			mockSkuValidator := mock_frontend.NewMockSkuValidator(controller)
+			mockSkuValidator.EXPECT().ValidateVMSku(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			mockProvidersValidator := mock_frontend.NewMockProvidersValidator(controller)
+			mockProvidersValidator.EXPECT().ValidateProviders(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+			err := ti.buildFixtures(func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(mockSubscriptionDocument)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			f, err := NewFrontend(ctx, ti.auditLog, ti.log, ti.otelAudit, ti.env, ti.dbGroup, api.APIs, &noop.Noop{}, &noop.Noop{}, nil, nil, nil, nil, nil, nil, ti.enricher)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.bucketAllocator = bucket.Fixed(1)
+			f.now = func() time.Time { return mockCurrentTime }
+			f.quotaValidator = mockQuotaValidator
+			f.skuValidator = mockSkuValidator
+			f.providersValidator = mockProvidersValidator
+			f.systemDataClusterDocEnricher = func(doc *api.OpenShiftClusterDocument, systemData *api.SystemData) {}
+
+			stop := make(chan struct{})
+			defer close(stop)
+			go f.Run(ctx, stop, nil)
+
+			f.ocpVersionsMu.Lock()
+			f.enabledOcpVersions = getOCPVersionsChangeFeed()
+			for key, doc := range getOCPVersionsChangeFeed() {
+				if doc.Properties.Default {
+					f.defaultOcpVersion = key
+				}
+			}
+			f.ocpVersionsMu.Unlock()
+
+			oc := getServicePrincipalOpenShiftClusterRequest()
+			resourceName := *oc.Name
+			oc.ID, oc.Name = nil, nil
+
+			canonicalPath := testdatabase.GetResourcePath(mockGuid, resourceName)
+
+			resp, b, err := ti.request(http.MethodPut,
+				"https://server"+canonicalPath+tt.suffix+"?api-version="+defaultAPIVersion,
+				http.Header{"Content-Type": []string{"application/json"}},
+				oc,
+			)
+			if err != nil {
+				t.Fatal(err, string(b))
+			}
+
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("got status %d, want %d: %s", resp.StatusCode, http.StatusCreated, string(b))
+			}
+
+			// The stored cluster must carry the canonical resource ID and the
+			// resource name parsed from it, whatever the request target.
+			docs, err := ti.openShiftClustersClient.ListAll(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(docs.OpenShiftClusterDocuments) != 1 {
+				t.Fatalf("got %d cluster documents, want 1", len(docs.OpenShiftClusterDocuments))
+			}
+
+			got := docs.OpenShiftClusterDocuments[0].OpenShiftCluster
+			if got.ID != canonicalPath {
+				t.Errorf("got resource ID %q, want %q", got.ID, canonicalPath)
+			}
+			if got.Name != resourceName {
+				t.Errorf("got resource name %q, want %q", got.Name, resourceName)
+			}
+		})
+	}
+}
+
 // TestPutorPatchOpenShiftClusterUpdatePut contains the logic to test the operations for updating an OpenShift cluster using PUT.
 // The test should validate that the operation behaves as expected, including error handling and response validation.
 func TestPutorPatchOpenShiftClusterUpdatePut(t *testing.T) {
