@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	jwt "github.com/golang-jwt/jwt/v4"
 
@@ -28,7 +29,7 @@ type prod struct {
 
 func newProd(ctx context.Context) (InstanceMetadata, error) {
 	p := &prod{
-		do: http.DefaultClient.Do,
+		do: (&http.Client{Timeout: 30 * time.Second}).Do,
 	}
 
 	err := p.populateInstanceMetadata()

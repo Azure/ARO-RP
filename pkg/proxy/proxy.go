@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"time"
 	"os"
 	"sync"
 
@@ -38,7 +39,12 @@ func health(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) Run() error {
 	healthMux := http.NewServeMux()
 	healthMux.HandleFunc("/", health)
-	go http.ListenAndServe(":8080", healthMux)
+	healthServer := &http.Server{
+		Addr:              ":8080",
+		Handler:           healthMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go healthServer.ListenAndServe()
 
 	_, subnet, err := net.ParseCIDR(s.Subnet)
 	if err != nil {
