@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"time"
 	"strings"
 
 	"github.com/Azure/ARO-RP/pkg/util/version"
@@ -45,7 +46,8 @@ func AddFromGraph(min version.Version) ([]Node, error) {
 		return nil, err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 	"os"
 	"strings"
 
@@ -28,7 +29,7 @@ type prod struct {
 
 func newProd(ctx context.Context) (InstanceMetadata, error) {
 	p := &prod{
-		do: http.DefaultClient.Do,
+		do: (&http.Client{Timeout: 30 * time.Second}).Do,
 	}
 
 	err := p.populateInstanceMetadata()
