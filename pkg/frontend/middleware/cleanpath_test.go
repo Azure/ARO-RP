@@ -6,6 +6,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -14,6 +15,73 @@ import (
 	"github.com/Azure/ARO-RP/pkg/util/miseadapter"
 	testlog "github.com/Azure/ARO-RP/test/util/log"
 )
+
+// TestCleanPathLowercaseAgree pins the invariant the two middlewares exist to
+// maintain: whatever the request target, ContextKeyOriginalPath is r.URL.Path
+// with the caller's casing restored, and a target differing only in case
+// routes to the same place.
+//
+// This holds only while CleanPath runs outside Lowercase. With the order
+// reversed, Lowercase lowers Path without RawPath, so EscapedPath() stops
+// returning RawPath and CleanPath normalises a re-encoded path in which an
+// encoded separator has become a real one.
+func TestCleanPathLowercaseAgree(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		target           string
+		wantPath         string
+		wantOriginalPath string
+	}{
+		{
+			name:             "trailing slash",
+			target:           "/openshiftclusters/MyCluster/",
+			wantPath:         "/openshiftclusters/mycluster",
+			wantOriginalPath: "/openshiftclusters/MyCluster",
+		},
+		{
+			name:             "dot segments",
+			target:           "/openshiftclusters/x/../MyCluster",
+			wantPath:         "/openshiftclusters/mycluster",
+			wantOriginalPath: "/openshiftclusters/MyCluster",
+		},
+		{
+			// The encoded separator is one segment, so ".." removes it
+			// whole. Cleaning the decoded path instead would keep "unused".
+			name:             "encoded separator",
+			target:           "/openshiftclusters/unused%2Fchild/../cluster",
+			wantPath:         "/openshiftclusters/cluster",
+			wantOriginalPath: "/openshiftclusters/cluster",
+		},
+		{
+			// Same target, mixed case: must route identically.
+			name:             "encoded separator, mixed case",
+			target:           "/openShiftClusters/unused%2Fchild/../Cluster",
+			wantPath:         "/openshiftclusters/cluster",
+			wantOriginalPath: "/openShiftClusters/Cluster",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath, gotOriginalPath string
+
+			h := CleanPath(Lowercase(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotOriginalPath, _ = r.Context().Value(ContextKeyOriginalPath).(string)
+			})))
+
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "http://localhost"+tt.target, nil))
+
+			if gotPath != tt.wantPath {
+				t.Errorf("got r.URL.Path %q, want %q", gotPath, tt.wantPath)
+			}
+			if gotOriginalPath != tt.wantOriginalPath {
+				t.Errorf("got original path %q, want %q", gotOriginalPath, tt.wantOriginalPath)
+			}
+			if !strings.EqualFold(gotPath, gotOriginalPath) {
+				t.Errorf("original path %q and r.URL.Path %q differ by more than case", gotOriginalPath, gotPath)
+			}
+		})
+	}
+}
 
 func TestCleanPath(t *testing.T) {
 	for _, tt := range []struct {
@@ -159,7 +227,7 @@ func TestNonCanonicalAdminPathsRequireAdminAuth(t *testing.T) {
 				r.URL.Path = path
 
 				w := httptest.NewRecorder()
-				Lowercase(CleanPath(router)).ServeHTTP(w, r)
+				CleanPath(Lowercase(router)).ServeHTTP(w, r)
 
 				if handlerReached {
 					t.Errorf("admin handler was reached without AdminAuth")

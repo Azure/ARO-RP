@@ -929,13 +929,23 @@ func TestPutOpenShiftClusterCreateNonCanonicalPath(t *testing.T) {
 
 	for _, tt := range []struct {
 		name string
-		// suffix is appended to the canonical resource path.
+		// prefix is inserted before the cluster name, and suffix appended to
+		// the canonical resource path.
+		prefix string
 		suffix string
 	}{
 		{name: "canonical path"},
 		{name: "trailing slash", suffix: "/"},
 		{name: "dot segment", suffix: "/."},
 		{name: "doubled slash", suffix: "//"},
+		{
+			// The encoded separator is a single segment, so ".." removes it
+			// whole and the target still names the cluster. CleanPath works
+			// on the escaped path; anything deriving the resource ID from
+			// the decoded path would keep "unused" and go wrong here.
+			name:   "encoded separator",
+			prefix: "unused%2Fchild/../",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ti := newTestInfra(t).
@@ -992,9 +1002,10 @@ func TestPutOpenShiftClusterCreateNonCanonicalPath(t *testing.T) {
 			oc.ID, oc.Name = nil, nil
 
 			canonicalPath := testdatabase.GetResourcePath(mockGuid, resourceName)
+			requestPath := testdatabase.GetResourcePath(mockGuid, tt.prefix+resourceName) + tt.suffix
 
 			resp, b, err := ti.request(http.MethodPut,
-				"https://server"+canonicalPath+tt.suffix+"?api-version="+defaultAPIVersion,
+				"https://server"+requestPath+"?api-version="+defaultAPIVersion,
 				http.Header{"Content-Type": []string{"application/json"}},
 				oc,
 			)

@@ -588,11 +588,11 @@ func (f *frontend) Run(ctx context.Context, stop <-chan struct{}, done chan<- st
 	}
 
 	f.s = &http.Server{
-		// CleanPath runs after Lowercase so that it also reconciles RawPath
-		// with the lowercased Path, and before the router so that the
-		// /admin authentication and audit checks see the same path chi
-		// routes on.
-		Handler:     middleware.Lowercase(middleware.CleanPath(f.setupRouter())),
+		// CleanPath runs first so that there is one normalisation of the
+		// path, performed before anything else reads or rewrites it: the
+		// /admin authentication and audit checks, the resource ID Lowercase
+		// captures, and the path chi routes on all derive from it.
+		Handler:     middleware.CleanPath(middleware.Lowercase(f.setupRouter())),
 		ReadTimeout: 10 * time.Second,
 		IdleTimeout: 2 * time.Minute,
 		ErrorLog:    log.New(f.baseLog.Writer(), "", 0),
