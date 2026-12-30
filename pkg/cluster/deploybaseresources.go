@@ -212,7 +212,7 @@ func (m *manager) deployBaseResourceTemplate(ctx context.Context) error {
 	}
 
 	if m.doc.OpenShiftCluster.UsesWorkloadIdentity() {
-		r, err := m.platformWorkloadIdentityRBAC()
+		r, err := m.platformWorkloadIdentityRBAC(m.doc.OpenShiftCluster.Properties.ImageRegistryStorageAccountName)
 		if err != nil {
 			return err
 		}
@@ -246,6 +246,10 @@ func (m *manager) deployBaseResourceTemplate(ctx context.Context) error {
 
 	if !m.env.FeatureIsSet(env.FeatureDisableDenyAssignments) {
 		resources = append(resources, m.denyAssignment())
+
+		if m.doc.OpenShiftCluster.UsesWorkloadIdentity() {
+			resources = append(resources, m.platformWorkloadIdentityDenyAssignments()...)
+		}
 	}
 
 	t := &arm.Template{

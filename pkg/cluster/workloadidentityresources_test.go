@@ -1204,7 +1204,7 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 			deployments := mock_features.NewMockDeploymentsClient(controller)
 			platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
 
-			roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("atScope()")).Return(tt.existingRoleAssignments, nil)
+			roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("")).Return(tt.existingRoleAssignments, nil)
 			if len(tt.wantAdded) > 0 {
 				deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Eq(clusterRGName), gomock.Any(), gomock.Any()).DoAndReturn(
 					func(ctx context.Context, resourceGroupName string, deploymentName string, parameters mgmtfeatures.Deployment) error {

@@ -184,25 +184,29 @@ func (m *manager) ensurePlatformWorkloadIdentityRBAC(ctx context.Context) error 
 	resourceGroupID := m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID
 	resourceGroup := stringutils.LastTokenByte(resourceGroupID, '/')
 
+	imageRegistryStorageAccountName := m.doc.OpenShiftCluster.Properties.ImageRegistryStorageAccountName
+
 	toDelete := map[string]mgmtauthorization.RoleAssignment{}
 	var toAdd []*arm.Resource
 	currentClusterIdentities := map[string]struct{}{strings.ToLower(m.fpServicePrincipalID): {}}
 
 	m.log.Infof("retrieving existing role assignments")
-	allExistingRoleAssignments, err := m.roleAssignments.ListForResourceGroup(ctx, resourceGroup, "atScope()")
+	allExistingRoleAssignments, err := m.roleAssignments.ListForResourceGroup(ctx, resourceGroup, "")
 	if err != nil {
 		return err
 	}
 
-	roleAssignmentsForManagedResourceGroupByPrincipalID := map[string]map[string]mgmtauthorization.RoleAssignment{}
+	existingByPrincipalAndRole := map[string]map[string]mgmtauthorization.RoleAssignment{}
 	for _, roleAssignment := range allExistingRoleAssignments {
-		if strings.EqualFold(*roleAssignment.Scope, resourceGroupID) {
-			if _, ok := roleAssignmentsForManagedResourceGroupByPrincipalID[strings.ToLower(*roleAssignment.PrincipalID)]; !ok {
-				roleAssignmentsForManagedResourceGroupByPrincipalID[strings.ToLower(*roleAssignment.PrincipalID)] = map[string]mgmtauthorization.RoleAssignment{}
-			}
-			roleAssignmentsForManagedResourceGroupByPrincipalID[strings.ToLower(*roleAssignment.PrincipalID)][strings.ToLower(*roleAssignment.RoleDefinitionID)] = roleAssignment
+		principalID := strings.ToLower(*roleAssignment.PrincipalID)
+		if _, ok := existingByPrincipalAndRole[principalID]; !ok {
+			existingByPrincipalAndRole[principalID] = map[string]mgmtauthorization.RoleAssignment{}
 		}
+		key := strings.ToLower(*roleAssignment.RoleDefinitionID) + "|" + strings.ToLower(*roleAssignment.Scope)
+		existingByPrincipalAndRole[principalID][key] = roleAssignment
 	}
+
+	imageRegistrySAID := strings.ToLower(fmt.Sprintf("%s/providers/Microsoft.Storage/storageAccounts/%s", resourceGroupID, imageRegistryStorageAccountName))
 
 	platformWorkloadIdentityRoles := m.platformWorkloadIdentityRolesByVersion.GetPlatformWorkloadIdentityRolesByRoleName()
 
@@ -215,37 +219,52 @@ func (m *manager) ensurePlatformWorkloadIdentityRBAC(ctx context.Context) error 
 		}
 
 		for _, role := range roles {
-			if existingRoleAssignment, ok := roleAssignmentsForManagedResourceGroupByPrincipalID[identityObjectId]; ok {
-				roleDefinitionId := fmt.Sprintf("/subscriptions/%s%s", m.subscriptionDoc.ID, role.RoleDefinitionID)
-				if _, ok := existingRoleAssignment[strings.ToLower(roleDefinitionId)]; ok {
-					delete(roleAssignmentsForManagedResourceGroupByPrincipalID[identityObjectId], strings.ToLower(roleDefinitionId))
-					continue
+			roleDefID := fmt.Sprintf("/subscriptions/%s%s", m.subscriptionDoc.ID, role.RoleDefinitionID)
+			roleID := stringutils.LastTokenByte(role.RoleDefinitionID, '/')
+
+			if roleName == operatorImageRegistry {
+				saKey := strings.ToLower(roleDefID) + "|" + imageRegistrySAID
+				if assignments, ok := existingByPrincipalAndRole[identityObjectId]; ok {
+					if _, exists := assignments[saKey]; exists {
+						delete(existingByPrincipalAndRole[identityObjectId], saKey)
+						continue
+					}
 				}
+				toAdd = append(toAdd, m.platformWorkloadIdentityStorageRBAC(roleID, identity.ObjectID, imageRegistryStorageAccountName))
+
+				rgKey := strings.ToLower(roleDefID) + "|" + strings.ToLower(resourceGroupID)
+				if assignments, ok := existingByPrincipalAndRole[identityObjectId]; ok {
+					if oldAssignment, exists := assignments[rgKey]; exists {
+						toDelete[*oldAssignment.Name] = oldAssignment
+						delete(existingByPrincipalAndRole[identityObjectId], rgKey)
+					}
+				}
+			} else {
+				rgKey := strings.ToLower(roleDefID) + "|" + strings.ToLower(resourceGroupID)
+				if assignments, ok := existingByPrincipalAndRole[identityObjectId]; ok {
+					if _, exists := assignments[rgKey]; exists {
+						delete(existingByPrincipalAndRole[identityObjectId], rgKey)
+						continue
+					}
+				}
+				toAdd = append(toAdd, m.workloadIdentityResourceGroupRBAC(roleID, identity.ObjectID))
 			}
-			toAdd = append(toAdd, m.workloadIdentityResourceGroupRBAC(stringutils.LastTokenByte(role.RoleDefinitionID, '/'), identity.ObjectID))
 		}
 
-		for _, existingRoleAssignment := range roleAssignmentsForManagedResourceGroupByPrincipalID[identityObjectId] {
-			toDelete[*existingRoleAssignment.Name] = existingRoleAssignment
+		for _, existingRoleAssignment := range existingByPrincipalAndRole[identityObjectId] {
+			scope := strings.ToLower(*existingRoleAssignment.Scope)
+			if strings.EqualFold(scope, resourceGroupID) || strings.EqualFold(scope, imageRegistrySAID) {
+				toDelete[*existingRoleAssignment.Name] = existingRoleAssignment
+			}
 		}
 	}
 
 	for _, roleAssignment := range allExistingRoleAssignments {
-		if strings.EqualFold(*roleAssignment.Scope, resourceGroupID) {
+		scope := strings.ToLower(*roleAssignment.Scope)
+		if strings.EqualFold(scope, resourceGroupID) || strings.EqualFold(scope, imageRegistrySAID) {
 			if _, ok := currentClusterIdentities[strings.ToLower(*roleAssignment.PrincipalID)]; !ok {
 				toDelete[*roleAssignment.Name] = roleAssignment
 			}
-		}
-	}
-
-	for name, assignment := range toDelete {
-		m.log.Infof("deleting role assignment %s", name)
-		err := arm.RetryableDelete(ctx, func() error {
-			_, e := m.roleAssignments.Delete(ctx, *assignment.Scope, name)
-			return e
-		}, m.log, "deleting role assignment "+name)
-		if err != nil {
-			return err
 		}
 	}
 
@@ -259,6 +278,17 @@ func (m *manager) ensurePlatformWorkloadIdentityRBAC(ctx context.Context) error 
 		err = arm.Retryable(ctx, func() error {
 			return arm.DeployTemplate(ctx, m.log, m.deployments, resourceGroup, "platformworkloadidentityrbac", t, nil)
 		}, m.log, "deploying platform workload identity RBAC")
+		if err != nil {
+			return err
+		}
+	}
+
+	for name, assignment := range toDelete {
+		m.log.Infof("deleting role assignment %s", name)
+		err := arm.RetryableDelete(ctx, func() error {
+			_, e := m.roleAssignments.Delete(ctx, *assignment.Scope, name)
+			return e
+		}, m.log, "deleting role assignment "+name)
 		if err != nil {
 			return err
 		}
