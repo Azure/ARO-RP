@@ -230,7 +230,9 @@ func (m *manager) ensurePlatformWorkloadIdentityRBAC(ctx context.Context) error 
 						continue
 					}
 				}
-				toAdd = append(toAdd, m.platformWorkloadIdentityStorageRBAC(roleID, identity.ObjectID, imageRegistryStorageAccountName))
+				r := m.platformWorkloadIdentityStorageRBAC(roleID, identity.ObjectID, imageRegistryStorageAccountName)
+				r.DependsOn = nil
+				toAdd = append(toAdd, r)
 
 				rgKey := strings.ToLower(roleDefID) + "|" + strings.ToLower(resourceGroupID)
 				if assignments, ok := existingByPrincipalAndRole[identityObjectId]; ok {

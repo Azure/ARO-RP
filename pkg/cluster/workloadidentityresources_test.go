@@ -1196,6 +1196,121 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 				workloadIdentityResourceGroupRBAC(stringutils.LastTokenByte(roleDefinitionId2, '/'), objectId2),
 			},
 		},
+		{
+			name: "image-registry gets SA-scoped assignment on new cluster",
+			oc: &api.OpenShiftCluster{
+				Properties: api.OpenShiftClusterProperties{
+					ClusterProfile: api.ClusterProfile{
+						ResourceGroupID: resourceGroupID,
+					},
+					ImageRegistryStorageAccountName: "imageregistryabc123",
+					PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+						PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+							"image-registry": {
+								ObjectID: objectId1,
+							},
+						},
+					},
+				},
+			},
+			roles: map[string][]api.PlatformWorkloadIdentityRole{
+				"image-registry": {
+					{
+						OperatorName:     "image-registry",
+						RoleDefinitionID: roleDefinitionId1,
+					},
+				},
+			},
+			existingRoleAssignments: []mgmtauthorization.RoleAssignment{},
+			wantAdded: []*arm.Resource{
+				platformWorkloadIdentityStorageRBACForTest(stringutils.LastTokenByte(roleDefinitionId1, '/'), objectId1, "imageregistryabc123"),
+			},
+		},
+		{
+			name: "image-registry migrates from RG-scoped to SA-scoped - creates SA-scoped and deletes RG-scoped",
+			oc: &api.OpenShiftCluster{
+				Properties: api.OpenShiftClusterProperties{
+					ClusterProfile: api.ClusterProfile{
+						ResourceGroupID: resourceGroupID,
+					},
+					ImageRegistryStorageAccountName: "imageregistryabc123",
+					PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+						PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+							"image-registry": {
+								ObjectID: objectId1,
+							},
+						},
+					},
+				},
+			},
+			roles: map[string][]api.PlatformWorkloadIdentityRole{
+				"image-registry": {
+					{
+						OperatorName:     "image-registry",
+						RoleDefinitionID: roleDefinitionId1,
+					},
+				},
+			},
+			existingRoleAssignments: []mgmtauthorization.RoleAssignment{
+				{
+					Name: &roleName1,
+					RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+						Scope:            &resourceGroupID,
+						RoleDefinitionID: new(fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)),
+						PrincipalID:      &objectId1,
+					},
+				},
+			},
+			wantDeleted: []mgmtauthorization.RoleAssignment{
+				{
+					Name: &roleName1,
+					RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+						Scope:            &resourceGroupID,
+						RoleDefinitionID: new(fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)),
+						PrincipalID:      &objectId1,
+					},
+				},
+			},
+			wantAdded: []*arm.Resource{
+				platformWorkloadIdentityStorageRBACForTest(stringutils.LastTokenByte(roleDefinitionId1, '/'), objectId1, "imageregistryabc123"),
+			},
+		},
+		{
+			name: "image-registry already has SA-scoped assignment - noop",
+			oc: &api.OpenShiftCluster{
+				Properties: api.OpenShiftClusterProperties{
+					ClusterProfile: api.ClusterProfile{
+						ResourceGroupID: resourceGroupID,
+					},
+					ImageRegistryStorageAccountName: "imageregistryabc123",
+					PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+						PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+							"image-registry": {
+								ObjectID: objectId1,
+							},
+						},
+					},
+				},
+			},
+			roles: map[string][]api.PlatformWorkloadIdentityRole{
+				"image-registry": {
+					{
+						OperatorName:     "image-registry",
+						RoleDefinitionID: roleDefinitionId1,
+					},
+				},
+			},
+			existingRoleAssignments: []mgmtauthorization.RoleAssignment{
+				{
+					Name: &roleName1,
+					RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+						Scope:            new(fmt.Sprintf("%s/providers/Microsoft.Storage/storageAccounts/imageregistryabc123", resourceGroupID)),
+						RoleDefinitionID: new(fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)),
+						PrincipalID:      &objectId1,
+					},
+				},
+			},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			controller := gomock.NewController(t)
@@ -1263,4 +1378,17 @@ func workloadIdentityResourceGroupRBAC(roleID, objID string) *arm.Resource {
 		"'"+objID+"'",
 		"guid(resourceGroup().id, '"+roleID+"', '"+objID+"')",
 	)
+}
+
+func platformWorkloadIdentityStorageRBACForTest(roleID, objID, storageAccountName string) *arm.Resource {
+	resourceTypeStorageAccount := "Microsoft.Storage/storageAccounts"
+	r := rbac.ResourceRoleAssignmentWithName(
+		roleID,
+		fmt.Sprintf("'%s'", objID),
+		resourceTypeStorageAccount,
+		fmt.Sprintf("'%s'", storageAccountName),
+		fmt.Sprintf("concat('%s', '/Microsoft.Authorization/', guid(resourceId('%s', '%s'), '%s', '%s'))", storageAccountName, resourceTypeStorageAccount, storageAccountName, objID, roleID),
+	)
+	r.DependsOn = nil
+	return r
 }
