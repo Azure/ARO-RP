@@ -280,7 +280,11 @@ func TestAdminUpdateSteps(t *testing.T) {
 				return doc, true
 			},
 			shouldRunSteps: utilgenerics.ConcatMultipleSlices(
-				zerothStepsManagedIdentity, generalFixesSteps, managedIdentityCertificateRenewalSteps,
+				zerothStepsManagedIdentity,
+				generalFixesSteps[:6],
+				[]string{"[Action ensurePlatformWorkloadIdentityRBAC]"},
+				generalFixesSteps[6:],
+				managedIdentityCertificateRenewalSteps,
 				operatorUpdateSteps, updateProvisionedBySteps,
 			),
 		},

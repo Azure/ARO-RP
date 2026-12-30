@@ -131,6 +131,12 @@ func (m *manager) getGeneralFixesSteps() []steps.Step {
 		steps.Action(m.migrateStorageAccounts),
 		steps.Action(m.fixSSH),
 	}
+
+	if m.doc.OpenShiftCluster.UsesWorkloadIdentity() {
+		stepsThatDontNeedAPIServer = append(stepsThatDontNeedAPIServer,
+			steps.Action(m.ensurePlatformWorkloadIdentityRBAC),
+		)
+	}
 	stepsThatNeedAPIServer := []steps.Step{
 		steps.AuthorizationRetryingAction(m.fpCredRefresher, m.fixSREKubeconfig, m.managedResourceGroupName()),
 		steps.AuthorizationRetryingAction(m.fpCredRefresher, m.fixUserAdminKubeconfig, m.managedResourceGroupName()),
