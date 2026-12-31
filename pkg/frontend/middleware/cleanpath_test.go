@@ -25,6 +25,61 @@ import (
 // reversed, Lowercase lowers Path without RawPath, so EscapedPath() stops
 // returning RawPath and CleanPath normalises a re-encoded path in which an
 // encoded separator has become a real one.
+// TestLowercaseEscapedRoutingPath records what Lowercase does to a target
+// whose percent-escapes survive cleaning.
+//
+// chi routes on r.URL.RawPath verbatim whenever it is set, so lowering Path
+// alone would leave the router matching a mixed-case path while everything
+// after it reads a lowercased one -- case-insensitive routing would silently
+// not apply to any target containing an escape.
+//
+// Escapes are preserved, not decoded. An escaped separator has to stay
+// escaped to remain a single path segment, and ARO has never decoded escaped
+// unreserved characters either: "%2D" does not become "-" here, so a target
+// spelling a resource group "My%2DRG" reaches parameter validation and is
+// rejected there, as it was before.
+func TestLowercaseEscapedRoutingPath(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		target      string
+		wantPath    string
+		wantRawPath string
+	}{
+		{
+			name:        "escaped separator is preserved, not decoded",
+			target:      "/subscriptions/s/resourceGroups/a%2Fb/x",
+			wantPath:    "/subscriptions/s/resourcegroups/a/b/x",
+			wantRawPath: "/subscriptions/s/resourcegroups/a%2fb/x",
+		},
+		{
+			name:        "escaped unreserved character is preserved, not decoded",
+			target:      "/subscriptions/s/resourceGroups/My%2DRG/x",
+			wantPath:    "/subscriptions/s/resourcegroups/my-rg/x",
+			wantRawPath: "/subscriptions/s/resourcegroups/my%2drg/x",
+		},
+		{
+			name:     "no escapes leaves RawPath unset",
+			target:   "/subscriptions/s/resourceGroups/MyRG/x",
+			wantPath: "/subscriptions/s/resourcegroups/myrg/x",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath, gotRawPath string
+
+			CleanPath(Lowercase(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotRawPath = r.URL.Path, r.URL.RawPath
+			}))).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost"+tt.target, nil))
+
+			if gotPath != tt.wantPath {
+				t.Errorf("got r.URL.Path %q, want %q", gotPath, tt.wantPath)
+			}
+			if gotRawPath != tt.wantRawPath {
+				t.Errorf("got r.URL.RawPath %q, want %q", gotRawPath, tt.wantRawPath)
+			}
+		})
+	}
+}
+
 func TestCleanPathLowercaseAgree(t *testing.T) {
 	for _, tt := range []struct {
 		name             string
