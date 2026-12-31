@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/mock/gomock"
 
+	mgmtauthorization "github.com/Azure/azure-sdk-for-go/services/preview/authorization/mgmt/2018-09-01-preview/authorization"
 	mgmtfeatures "github.com/Azure/azure-sdk-for-go/services/resources/mgmt/2019-07-01/features"
 
 	"github.com/Azure/ARO-RP/pkg/api"
@@ -131,6 +132,113 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 						Mode:       mgmtfeatures.Incremental,
 					},
 				}).Return(nil)
+			},
+		},
+		{
+			name: "needs create - PlatformWorkloadIdentityProfile with per-operator deny assignments",
+			doc: &api.OpenShiftClusterDocument{
+				OpenShiftCluster: &api.OpenShiftCluster{
+					Properties: api.OpenShiftClusterProperties{
+						ClusterProfile: api.ClusterProfile{
+							ResourceGroupID: fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
+						},
+						PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+							PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+								"aro-operator": {
+									ObjectID:   "11111111-1111-1111-1111-111111111111",
+									ClientID:   "22222222-2222-2222-2222-222222222222",
+									ResourceID: "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/aro-operator",
+								},
+								"image-registry": {
+									ObjectID:   "55555555-5555-5555-5555-555555555555",
+									ClientID:   "66666666-6666-6666-6666-666666666666",
+									ResourceID: "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/image-registry",
+								},
+								"file-csi-driver": {
+									ObjectID:   "33333333-3333-3333-3333-333333333333",
+									ClientID:   "44444444-4444-4444-4444-444444444444",
+									ResourceID: "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/file-csi-driver",
+								},
+							},
+						},
+					},
+				},
+			},
+			mocks: func(client *mock_features.MockDeploymentsClient) {
+				client.EXPECT().CreateOrUpdateAndWait(gomock.Any(), clusterRGName, gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, resourceGroupName string, deploymentName string, parameters mgmtfeatures.Deployment) error {
+						template, ok := parameters.Properties.Template.(*arm.Template)
+						if !ok {
+							t.Fatalf("unexpected template type %T", parameters.Properties.Template)
+						}
+						if len(template.Resources) != 4 {
+							t.Fatalf("expected 4 resources (1 deny + 3 per-operator deny), got %d", len(template.Resources))
+						}
+
+						wantDenyAssignments := map[string]struct {
+							principalID string
+							scope       string
+							actions     []string
+						}{
+							"ARO Service Operator storage deny": {
+								principalID: "11111111-1111-1111-1111-111111111111",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
+								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action", "Microsoft.Storage/storageAccounts/delete"},
+							},
+							"ARO Image Registry Operator listKeys deny": {
+								principalID: "55555555-5555-5555-5555-555555555555",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
+								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action"},
+							},
+							"ARO File Storage Operator delete deny": {
+								principalID: "33333333-3333-3333-3333-333333333333",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
+								actions:     []string{"Microsoft.Storage/storageAccounts/delete"},
+							},
+						}
+
+						for _, r := range template.Resources {
+							da, ok := r.Resource.(*mgmtauthorization.DenyAssignment)
+							if !ok {
+								continue
+							}
+							desc := ""
+							if da.Description != nil {
+								desc = *da.Description
+							}
+							expected, exists := wantDenyAssignments[desc]
+							if !exists {
+								continue
+							}
+							principals := *da.Principals
+							if len(principals) != 1 || *principals[0].ID != expected.principalID {
+								t.Errorf("deny %q: wrong principal, got %v want %s", desc, principals, expected.principalID)
+							}
+							if da.Scope == nil || *da.Scope != expected.scope {
+								t.Errorf("deny %q: wrong scope, got %v want %s", desc, da.Scope, expected.scope)
+							}
+							perms := *da.Permissions
+							if len(perms) != 1 {
+								t.Errorf("deny %q: expected 1 permission block, got %d", desc, len(perms))
+							} else {
+								gotActions := *perms[0].Actions
+								if len(gotActions) != len(expected.actions) {
+									t.Errorf("deny %q: expected %d actions, got %d", desc, len(expected.actions), len(gotActions))
+								}
+								for i, a := range expected.actions {
+									if i < len(gotActions) && gotActions[i] != a {
+										t.Errorf("deny %q: action[%d] got %s want %s", desc, i, gotActions[i], a)
+									}
+								}
+							}
+							delete(wantDenyAssignments, desc)
+						}
+						for desc := range wantDenyAssignments {
+							t.Errorf("deny assignment %q not found in template", desc)
+						}
+						return nil
+					},
+				)
 			},
 		},
 		{

@@ -99,7 +99,9 @@ func (m *manager) clusterServicePrincipalRBAC() *arm.Resource {
 	)
 }
 
-func (m *manager) platformWorkloadIdentityRBAC() ([]*arm.Resource, error) {
+const operatorImageRegistry = "image-registry"
+
+func (m *manager) platformWorkloadIdentityRBAC(imageRegistryStorageAccountName string) ([]*arm.Resource, error) {
 	if !m.doc.OpenShiftCluster.UsesWorkloadIdentity() {
 		return nil, nil
 	}
@@ -120,10 +122,28 @@ func (m *manager) platformWorkloadIdentityRBAC() ([]*arm.Resource, error) {
 
 		for _, role := range roles {
 			roleID := stringutils.LastTokenByte(role.RoleDefinitionID, '/')
-			resources = append(resources, m.workloadIdentityResourceGroupRBAC(roleID, identity.ObjectID))
+
+			if name == operatorImageRegistry {
+				resources = append(resources,
+					m.platformWorkloadIdentityStorageRBAC(roleID, identity.ObjectID, imageRegistryStorageAccountName),
+				)
+			} else {
+				resources = append(resources, m.workloadIdentityResourceGroupRBAC(roleID, identity.ObjectID))
+			}
 		}
 	}
 	return resources, nil
+}
+
+func (m *manager) platformWorkloadIdentityStorageRBAC(roleID, objID, storageAccountName string) *arm.Resource {
+	resourceTypeStorageAccount := "Microsoft.Storage/storageAccounts"
+	return rbac.ResourceRoleAssignmentWithName(
+		roleID,
+		fmt.Sprintf("'%s'", objID),
+		resourceTypeStorageAccount,
+		fmt.Sprintf("'%s'", storageAccountName),
+		fmt.Sprintf("concat('%s', '/Microsoft.Authorization/', guid(resourceId('%s', '%s'), '%s', '%s'))", storageAccountName, resourceTypeStorageAccount, storageAccountName, objID, roleID),
+	)
 }
 
 func (m *manager) workloadIdentityResourceGroupRBAC(roleID, objID string) *arm.Resource {
@@ -137,6 +157,78 @@ func (m *manager) workloadIdentityResourceGroupRBAC(roleID, objID string) *arm.R
 		"guid(resourceGroup().id, '"+roleID+"', '"+objID+"')",
 	)
 	return r
+}
+
+const (
+	operatorServiceOperator = "aro-operator"
+	operatorFileCsiDriver   = "file-csi-driver"
+)
+
+func (m *manager) platformWorkloadIdentityDenyAssignments() []*arm.Resource {
+	if !m.doc.OpenShiftCluster.UsesWorkloadIdentity() {
+		return nil
+	}
+
+	platformWorkloadIdentities := m.doc.OpenShiftCluster.Properties.PlatformWorkloadIdentityProfile.PlatformWorkloadIdentities
+
+	var resources []*arm.Resource
+	for name, identity := range platformWorkloadIdentities {
+		switch name {
+		case operatorServiceOperator:
+			resources = append(resources, m.operatorStorageDenyAssignment(
+				identity.ObjectID,
+				"ARO Service Operator storage deny",
+				[]string{
+					"Microsoft.Storage/storageAccounts/listKeys/action",
+					"Microsoft.Storage/storageAccounts/delete",
+				},
+			))
+		case operatorImageRegistry:
+			resources = append(resources, m.operatorStorageDenyAssignment(
+				identity.ObjectID,
+				"ARO Image Registry Operator listKeys deny",
+				[]string{
+					"Microsoft.Storage/storageAccounts/listKeys/action",
+				},
+			))
+		case operatorFileCsiDriver:
+			resources = append(resources, m.operatorStorageDenyAssignment(
+				identity.ObjectID,
+				"ARO File Storage Operator delete deny",
+				[]string{
+					"Microsoft.Storage/storageAccounts/delete",
+				},
+			))
+		}
+	}
+	return resources
+}
+
+func (m *manager) operatorStorageDenyAssignment(principalObjectID, description string, denyActions []string) *arm.Resource {
+	return &arm.Resource{
+		Resource: &mgmtauthorization.DenyAssignment{
+			Name: new(fmt.Sprintf("[guid(resourceGroup().id, '%s')]", description)),
+			Type: new("Microsoft.Authorization/denyAssignments"),
+			DenyAssignmentProperties: &mgmtauthorization.DenyAssignmentProperties{
+				DenyAssignmentName: new(fmt.Sprintf("[guid(resourceGroup().id, '%s')]", description)),
+				Description:        new(description),
+				Permissions: &[]mgmtauthorization.DenyAssignmentPermission{
+					{
+						Actions: &denyActions,
+					},
+				},
+				Scope: &m.doc.OpenShiftCluster.Properties.ClusterProfile.ResourceGroupID,
+				Principals: &[]mgmtauthorization.Principal{
+					{
+						ID:   new(principalObjectID),
+						Type: new(string(mgmtauthorization.ServicePrincipal)),
+					},
+				},
+				IsSystemProtected: new(true),
+			},
+		},
+		APIVersion: azureclient.APIVersion("Microsoft.Authorization/denyAssignments"),
+	}
 }
 
 func (m *manager) fpspStorageBlobContributorRBAC(storageAccountName, principalID string) (*arm.Resource, error) {
