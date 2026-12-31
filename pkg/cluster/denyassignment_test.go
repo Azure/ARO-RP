@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/mock/gomock"
 
+	mgmtauthorization "github.com/Azure/azure-sdk-for-go/services/preview/authorization/mgmt/2018-09-01-preview/authorization"
 	mgmtfeatures "github.com/Azure/azure-sdk-for-go/services/resources/mgmt/2019-07-01/features"
 
 	"github.com/Azure/ARO-RP/pkg/api"
@@ -170,9 +171,63 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 						if !ok {
 							t.Fatalf("unexpected template type %T", parameters.Properties.Template)
 						}
-						// 1 existing deny + 3 per-operator deny assignments (aro-operator + image-registry + file-csi-driver)
 						if len(template.Resources) != 4 {
-							t.Errorf("expected 4 resources (1 deny + 3 per-operator deny), got %d", len(template.Resources))
+							t.Fatalf("expected 4 resources (1 deny + 3 per-operator deny), got %d", len(template.Resources))
+						}
+
+						wantDenyAssignments := map[string]struct {
+							principalID string
+							actions     []string
+						}{
+							"ARO Service Operator storage deny": {
+								principalID: "11111111-1111-1111-1111-111111111111",
+								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action", "Microsoft.Storage/storageAccounts/delete"},
+							},
+							"ARO Image Registry Operator listKeys deny": {
+								principalID: "55555555-5555-5555-5555-555555555555",
+								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action"},
+							},
+							"ARO File Storage Operator delete deny": {
+								principalID: "33333333-3333-3333-3333-333333333333",
+								actions:     []string{"Microsoft.Storage/storageAccounts/delete"},
+							},
+						}
+
+						for _, r := range template.Resources {
+							da, ok := r.Resource.(*mgmtauthorization.DenyAssignment)
+							if !ok {
+								continue
+							}
+							desc := ""
+							if da.Description != nil {
+								desc = *da.Description
+							}
+							expected, exists := wantDenyAssignments[desc]
+							if !exists {
+								continue
+							}
+							principals := *da.Principals
+							if len(principals) != 1 || *principals[0].ID != expected.principalID {
+								t.Errorf("deny %q: wrong principal, got %v want %s", desc, principals, expected.principalID)
+							}
+							perms := *da.Permissions
+							if len(perms) != 1 {
+								t.Errorf("deny %q: expected 1 permission block, got %d", desc, len(perms))
+							} else {
+								gotActions := *perms[0].Actions
+								if len(gotActions) != len(expected.actions) {
+									t.Errorf("deny %q: expected %d actions, got %d", desc, len(expected.actions), len(gotActions))
+								}
+								for i, a := range expected.actions {
+									if i < len(gotActions) && gotActions[i] != a {
+										t.Errorf("deny %q: action[%d] got %s want %s", desc, i, gotActions[i], a)
+									}
+								}
+							}
+							delete(wantDenyAssignments, desc)
+						}
+						for desc := range wantDenyAssignments {
+							t.Errorf("deny assignment %q not found in template", desc)
 						}
 						return nil
 					},
