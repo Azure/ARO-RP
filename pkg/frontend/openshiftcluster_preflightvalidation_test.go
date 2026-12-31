@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Azure/ARO-RP/pkg/api"
+	"github.com/Azure/ARO-RP/pkg/api/admin"
 	"github.com/Azure/ARO-RP/pkg/api/v20250725"
 	"github.com/Azure/ARO-RP/pkg/metrics/noop"
 	"github.com/Azure/ARO-RP/pkg/util/version"
@@ -96,6 +97,19 @@ func TestPreflightValidation(t *testing.T) {
 		api.EncryptionAtHostEnabled, workerSub,
 		api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Properties.WorkerProfiles[0].Count,
 		encryptionSet, api.VisibilityPublic, defaultProfile, ingressProfileIP, api.VisibilityPublic)
+
+	preflightPayloadWith := func(apiVersion, id string) []byte {
+		return fmt.Appendf(nil, preflightPayloadTemplate, apiVersion, id, api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Name,
+			api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Type,
+			location, defaultProfile, resourceGroup, api.EncryptionAtHostEnabled, version.DefaultInstallStream.Version.String(),
+			mockSubID, mockSubID, netProfile, netProfile, api.VMSizeStandardD32sV3, masterSub,
+			api.EncryptionAtHostEnabled, encryptionSet,
+			api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Properties.WorkerProfiles[0].Name, api.VMSizeStandardD32sV3,
+			api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Properties.WorkerProfiles[0].DiskSizeGB,
+			api.EncryptionAtHostEnabled, workerSub,
+			api.ExampleOpenShiftClusterDocument().OpenShiftCluster.Properties.WorkerProfiles[0].Count,
+			encryptionSet, api.VisibilityPublic, defaultProfile, ingressProfileIP, api.VisibilityPublic)
+	}
 
 	managedIdentityClusterPreflightPayloadTemplate := `
 	{
@@ -216,6 +230,8 @@ func TestPreflightValidation(t *testing.T) {
 	type test struct {
 		name                  string
 		preflightRequest      func() *api.PreflightRequest
+		rawBody               any
+		urlAPIVersion         string
 		fixture               func(*testdatabase.Fixture)
 		ocpVersionsChangeFeed map[string]*api.OpenShiftVersion
 		wantStatusCode        int
@@ -466,7 +482,7 @@ func TestPreflightValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "Failed Preflight Cluster Check",
+			name: "Failed Preflight - malformed resource ID",
 			fixture: func(f *testdatabase.Fixture) {
 				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
 			},
@@ -493,9 +509,125 @@ func TestPreflightValidation(t *testing.T) {
 			wantResponse: &api.ValidationResult{
 				Status: api.ValidationStatusFailed,
 				Error: &api.CloudErrorBody{
-					Message: "400: Cluster not found for resourceID: resourcegroups/resourcegroup/providers/microsoft.redhatopenshift/openshiftclusters/resourcename",
+					Message: "400: MismatchingResourceID: id: The provided resource ID 'resourceGroups/resourceGroup/providers/Microsoft.RedHatOpenShift/openShiftClusters/resourceName' is not in the subscription '00000000-0000-0000-0000-000000000000' and resource group 'resourcegroup' of the request.",
 				},
 			},
+		},
+		{
+			name: "Failed Preflight - resource ID in a different subscription",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			ocpVersionsChangeFeed: getOCPVersionsChangeFeed(),
+			preflightRequest: func() *api.PreflightRequest {
+				return &api.PreflightRequest{
+					Resources: []json.RawMessage{
+						preflightPayloadWith(apiVersion, "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/resourceGroup/providers/Microsoft.RedHatOpenShift/openShiftClusters/resourceName"),
+					},
+				}
+			},
+			wantStatusCode: http.StatusOK,
+			wantResponse: &api.ValidationResult{
+				Status: api.ValidationStatusFailed,
+				Error: &api.CloudErrorBody{
+					Message: "400: MismatchingResourceID: id: The provided resource ID '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/resourceGroup/providers/Microsoft.RedHatOpenShift/openShiftClusters/resourceName' is not in the subscription '00000000-0000-0000-0000-000000000000' and resource group 'resourcegroup' of the request.",
+				},
+			},
+		},
+		{
+			name: "Failed Preflight - resource ID in a different resource group",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			ocpVersionsChangeFeed: getOCPVersionsChangeFeed(),
+			preflightRequest: func() *api.PreflightRequest {
+				return &api.PreflightRequest{
+					Resources: []json.RawMessage{
+						preflightPayloadWith(apiVersion, "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/otherResourceGroup/providers/Microsoft.RedHatOpenShift/openShiftClusters/resourceName"),
+					},
+				}
+			},
+			wantStatusCode: http.StatusOK,
+			wantResponse: &api.ValidationResult{
+				Status: api.ValidationStatusFailed,
+				Error: &api.CloudErrorBody{
+					Message: "400: MismatchingResourceID: id: The provided resource ID '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/otherResourceGroup/providers/Microsoft.RedHatOpenShift/openShiftClusters/resourceName' is not in the subscription '00000000-0000-0000-0000-000000000000' and resource group 'resourcegroup' of the request.",
+				},
+			},
+		},
+		{
+			name: "Failed Preflight - admin api version in body",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			ocpVersionsChangeFeed: getOCPVersionsChangeFeed(),
+			preflightRequest: func() *api.PreflightRequest {
+				return &api.PreflightRequest{
+					Resources: []json.RawMessage{
+						preflightPayloadWith(admin.APIVersion, clusterId),
+					},
+				}
+			},
+			wantStatusCode: http.StatusOK,
+			wantResponse: &api.ValidationResult{
+				Status: api.ValidationStatusFailed,
+				Error: &api.CloudErrorBody{
+					Code:    api.CloudErrorCodeInvalidResourceType,
+					Message: "The api version 'admin' is invalid for preflight validation.",
+				},
+			},
+		},
+		{
+			name: "Failed Preflight - unknown api version in body",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			ocpVersionsChangeFeed: getOCPVersionsChangeFeed(),
+			preflightRequest: func() *api.PreflightRequest {
+				return &api.PreflightRequest{
+					Resources: []json.RawMessage{
+						preflightPayloadWith("9999-01-01-bogus", clusterId),
+					},
+				}
+			},
+			wantStatusCode: http.StatusOK,
+			wantResponse: &api.ValidationResult{
+				Status: api.ValidationStatusFailed,
+				Error: &api.CloudErrorBody{
+					Code:    api.CloudErrorCodeInvalidResourceType,
+					Message: "The api version '9999-01-01-bogus' is invalid for preflight validation.",
+				},
+			},
+		},
+		{
+			name: "Failed Preflight - request body cannot be deserialized",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			rawBody:        map[string]any{"resources": "not-a-list"},
+			wantStatusCode: http.StatusOK,
+			wantResponse: &api.ValidationResult{
+				Status: api.ValidationStatusFailed,
+				Error: &api.CloudErrorBody{
+					Message: `400: InvalidRequestContent: : The request content was invalid and could not be deserialized: "json: cannot unmarshal string into Go struct field PreflightRequest.resources of type []json.RawMessage".`,
+				},
+			},
+		},
+		{
+			name: "Failed Preflight - admin api version in URL",
+			fixture: func(f *testdatabase.Fixture) {
+				f.AddSubscriptionDocuments(api.ExampleSubscriptionDocument())
+			},
+			urlAPIVersion: admin.APIVersion,
+			preflightRequest: func() *api.PreflightRequest {
+				return &api.PreflightRequest{
+					Resources: []json.RawMessage{
+						preflightPayload,
+					},
+				}
+			},
+			wantStatusCode: http.StatusBadRequest,
+			wantError:      `400: InvalidResourceType: : Api version "admin" is invalid for preflight validation in resource provider "microsoft.redhatopenshift".`,
 		},
 		{
 			name: "Failed Preflight Install Version",
@@ -983,7 +1115,15 @@ func TestPreflightValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			oc := tt.preflightRequest()
+			var body any = tt.rawBody
+			if tt.preflightRequest != nil {
+				body = tt.preflightRequest()
+			}
+
+			urlAPIVersion := v20250725.APIVersion
+			if tt.urlAPIVersion != "" {
+				urlAPIVersion = tt.urlAPIVersion
+			}
 
 			go f.Run(ctx, nil, nil)
 			f.ocpVersionsMu.Lock()
@@ -999,8 +1139,8 @@ func TestPreflightValidation(t *testing.T) {
 			}
 
 			resp, b, err := ti.request(http.MethodPost,
-				"https://server"+testdatabase.GetPreflightPath(api.ExampleOpenShiftClusterDocument().ID, "deploymentName")+"?api-version="+v20250725.APIVersion,
-				headers, oc)
+				"https://server"+testdatabase.GetPreflightPath(api.ExampleOpenShiftClusterDocument().ID, "deploymentName")+"?api-version="+urlAPIVersion,
+				headers, body)
 			if err != nil {
 				t.Error(err)
 			}
