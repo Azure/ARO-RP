@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1608,6 +1609,143 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 		err := m.ensurePlatformWorkloadIdentityRBAC(ctx)
 		if err == nil {
 			t.Error("expected error but got nil")
+		}
+	})
+
+	t.Run("mixed operators - image-registry SA-scoped and others RG-scoped in same cluster", func(t *testing.T) {
+		controller := gomock.NewController(t)
+
+		roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
+		deployments := mock_features.NewMockDeploymentsClient(controller)
+		platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
+
+		roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("")).Return([]mgmtauthorization.RoleAssignment{}, nil)
+
+		platformWorkloadIdentityRolesByVersion.EXPECT().GetPlatformWorkloadIdentityRolesByRoleName().AnyTimes().Return(map[string][]api.PlatformWorkloadIdentityRole{
+			"image-registry":  {{OperatorName: "image-registry", RoleDefinitionID: roleDefinitionId1}},
+			"aro-operator":    {{OperatorName: "aro-operator", RoleDefinitionID: roleDefinitionId2}},
+			"file-csi-driver": {{OperatorName: "file-csi-driver", RoleDefinitionID: roleDefinitionId1}},
+		})
+
+		deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Eq(clusterRGName), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, resourceGroupName string, deploymentName string, parameters mgmtfeatures.Deployment) error {
+				template := parameters.Properties.Template.(*arm.Template)
+				if len(template.Resources) != 3 {
+					t.Errorf("expected 3 resources (1 SA-scoped + 2 RG-scoped), got %d", len(template.Resources))
+				}
+				var saScoped, rgScoped int
+				for _, r := range template.Resources {
+					ra := r.Resource.(mgmtauthorization.RoleAssignment)
+					if strings.Contains(*ra.Type, "storageAccounts") {
+						saScoped++
+					} else {
+						rgScoped++
+					}
+				}
+				if saScoped != 1 {
+					t.Errorf("expected 1 SA-scoped assignment (image-registry), got %d", saScoped)
+				}
+				if rgScoped != 2 {
+					t.Errorf("expected 2 RG-scoped assignments (aro-operator + file-csi-driver), got %d", rgScoped)
+				}
+				return nil
+			},
+		)
+
+		_, log := testlog.LogForTesting(t)
+		m := &manager{
+			log:             log,
+			subscriptionDoc: &api.SubscriptionDocument{ID: subscriptionId},
+			doc: &api.OpenShiftClusterDocument{
+				OpenShiftCluster: &api.OpenShiftCluster{
+					Properties: api.OpenShiftClusterProperties{
+						ClusterProfile:                  api.ClusterProfile{ResourceGroupID: resourceGroupID},
+						ImageRegistryStorageAccountName: "imageregistryabc123",
+						PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+							PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+								"image-registry":  {ObjectID: objectId1},
+								"aro-operator":    {ObjectID: objectId2},
+								"file-csi-driver": {ObjectID: objectId1},
+							},
+						},
+					},
+				},
+			},
+			roleAssignments:                        roleAssignments,
+			deployments:                            deployments,
+			platformWorkloadIdentityRolesByVersion: platformWorkloadIdentityRolesByVersion,
+			fpServicePrincipalID:                   fpspPrincipalId,
+		}
+
+		if err := m.ensurePlatformWorkloadIdentityRBAC(ctx); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("stale principal at registry SA scope is cleaned up", func(t *testing.T) {
+		controller := gomock.NewController(t)
+
+		roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
+		deployments := mock_features.NewMockDeploymentsClient(controller)
+		platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
+
+		imageRegistryStorageAccountName := "imageregistryabc123"
+		imageRegistrySAID := fmt.Sprintf("%s/providers/Microsoft.Storage/storageAccounts/%s", resourceGroupID, imageRegistryStorageAccountName)
+		roleDefinitionID := fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)
+		stalePrincipal := "99999999-9999-9999-9999-999999999999"
+
+		roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("")).Return([]mgmtauthorization.RoleAssignment{
+			{
+				Name: &roleName1,
+				RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+					Scope:            &imageRegistrySAID,
+					RoleDefinitionID: &roleDefinitionID,
+					PrincipalID:      &stalePrincipal,
+				},
+			},
+			{
+				Name: &roleName2,
+				RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+					Scope:            &imageRegistrySAID,
+					RoleDefinitionID: &roleDefinitionID,
+					PrincipalID:      &objectId1,
+				},
+			},
+		}, nil)
+
+		platformWorkloadIdentityRolesByVersion.EXPECT().GetPlatformWorkloadIdentityRolesByRoleName().AnyTimes().Return(map[string][]api.PlatformWorkloadIdentityRole{
+			"image-registry": {{OperatorName: "image-registry", RoleDefinitionID: roleDefinitionId1}},
+		})
+
+		// stale principal assignment should be deleted
+		roleAssignments.EXPECT().Delete(gomock.Eq(ctx), gomock.Eq(imageRegistrySAID), gomock.Eq(roleName1))
+		// current identity's SA-scoped assignment already exists — no create needed
+
+		_, log := testlog.LogForTesting(t)
+		m := &manager{
+			log:             log,
+			subscriptionDoc: &api.SubscriptionDocument{ID: subscriptionId},
+			doc: &api.OpenShiftClusterDocument{
+				OpenShiftCluster: &api.OpenShiftCluster{
+					Properties: api.OpenShiftClusterProperties{
+						ClusterProfile:                  api.ClusterProfile{ResourceGroupID: resourceGroupID},
+						ImageRegistryStorageAccountName: imageRegistryStorageAccountName,
+						PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+							PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+								"image-registry": {ObjectID: objectId1},
+							},
+						},
+					},
+				},
+			},
+			roleAssignments:                        roleAssignments,
+			deployments:                            deployments,
+			platformWorkloadIdentityRolesByVersion: platformWorkloadIdentityRolesByVersion,
+			fpServicePrincipalID:                   fpspPrincipalId,
+		}
+
+		if err := m.ensurePlatformWorkloadIdentityRBAC(ctx); err != nil {
+			t.Errorf("unexpected error: %v", err)
 		}
 	})
 }
