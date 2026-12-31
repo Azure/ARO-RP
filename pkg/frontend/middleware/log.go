@@ -207,7 +207,7 @@ func auditTargetResourceType(r *http.Request) string {
 }
 
 func isAdminOp(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, "/admin")
+	return isAdminPath(r)
 }
 
 // used for otelaudit via "github.com/microsoft/go-otel-audit/audit/msgs"
