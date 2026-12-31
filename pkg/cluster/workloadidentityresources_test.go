@@ -1393,7 +1393,21 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 			"image-registry": {{OperatorName: "image-registry", RoleDefinitionID: roleDefinitionId1}},
 		})
 
-		createCall := deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Eq(clusterRGName), gomock.Any(), gomock.Any()).Return(nil)
+		createCall := deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Eq(clusterRGName), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, resourceGroupName string, deploymentName string, parameters mgmtfeatures.Deployment) error {
+				template, ok := parameters.Properties.Template.(*arm.Template)
+				if !ok {
+					t.Fatalf("unexpected template type %T", parameters.Properties.Template)
+				}
+				if len(template.Resources) != 1 {
+					t.Fatalf("expected 1 role assignment, got %d", len(template.Resources))
+				}
+				if template.Resources[0].DependsOn != nil {
+					t.Errorf("role-assignment-only update has dependencies: %v", template.Resources[0].DependsOn)
+				}
+				return nil
+			},
+		)
 		roleAssignments.EXPECT().Delete(gomock.Eq(ctx), gomock.Eq(resourceGroupID), gomock.Eq(roleName1)).After(createCall)
 
 		_, log := testlog.LogForTesting(t)
@@ -1421,6 +1435,124 @@ func TestEnsurePlatformWorkloadIdentityRBAC(t *testing.T) {
 
 		err := m.ensurePlatformWorkloadIdentityRBAC(ctx)
 		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("image-registry migration removes obsolete RG assignment when SA assignment exists", func(t *testing.T) {
+		controller := gomock.NewController(t)
+
+		roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
+		deployments := mock_features.NewMockDeploymentsClient(controller)
+		platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
+
+		imageRegistryStorageAccountName := "imageregistryabc123"
+		imageRegistrySAID := fmt.Sprintf("%s/providers/Microsoft.Storage/storageAccounts/%s", resourceGroupID, imageRegistryStorageAccountName)
+		roleDefinitionID := fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)
+		roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("")).Return([]mgmtauthorization.RoleAssignment{
+			{
+				Name: &roleName1,
+				RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+					Scope:            &resourceGroupID,
+					RoleDefinitionID: &roleDefinitionID,
+					PrincipalID:      &objectId1,
+				},
+			},
+			{
+				Name: &roleName2,
+				RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+					Scope:            &imageRegistrySAID,
+					RoleDefinitionID: &roleDefinitionID,
+					PrincipalID:      &objectId1,
+				},
+			},
+		}, nil)
+
+		platformWorkloadIdentityRolesByVersion.EXPECT().GetPlatformWorkloadIdentityRolesByRoleName().AnyTimes().Return(map[string][]api.PlatformWorkloadIdentityRole{
+			"image-registry": {{OperatorName: "image-registry", RoleDefinitionID: roleDefinitionId1}},
+		})
+		deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+		roleAssignments.EXPECT().Delete(gomock.Eq(ctx), gomock.Eq(resourceGroupID), gomock.Eq(roleName1))
+
+		_, log := testlog.LogForTesting(t)
+		m := &manager{
+			log:             log,
+			subscriptionDoc: &api.SubscriptionDocument{ID: subscriptionId},
+			doc: &api.OpenShiftClusterDocument{
+				OpenShiftCluster: &api.OpenShiftCluster{
+					Properties: api.OpenShiftClusterProperties{
+						ClusterProfile:                  api.ClusterProfile{ResourceGroupID: resourceGroupID},
+						ImageRegistryStorageAccountName: imageRegistryStorageAccountName,
+						PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+							PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+								"image-registry": {ObjectID: objectId1},
+							},
+						},
+					},
+				},
+			},
+			roleAssignments:                        roleAssignments,
+			deployments:                            deployments,
+			platformWorkloadIdentityRolesByVersion: platformWorkloadIdentityRolesByVersion,
+			fpServicePrincipalID:                   fpspPrincipalId,
+		}
+
+		if err := m.ensurePlatformWorkloadIdentityRBAC(ctx); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("image-registry identity replacement creates new assignment before deleting old", func(t *testing.T) {
+		controller := gomock.NewController(t)
+
+		roleAssignments := mock_authorization.NewMockRoleAssignmentsClient(controller)
+		deployments := mock_features.NewMockDeploymentsClient(controller)
+		platformWorkloadIdentityRolesByVersion := mock_platformworkloadidentity.NewMockPlatformWorkloadIdentityRolesByVersion(controller)
+
+		imageRegistryStorageAccountName := "imageregistryabc123"
+		imageRegistrySAID := fmt.Sprintf("%s/providers/Microsoft.Storage/storageAccounts/%s", resourceGroupID, imageRegistryStorageAccountName)
+		roleDefinitionID := fmt.Sprintf("/subscriptions/%s%s", subscriptionId, roleDefinitionId1)
+		roleAssignments.EXPECT().ListForResourceGroup(gomock.Eq(ctx), gomock.Eq(clusterRGName), gomock.Eq("")).Return([]mgmtauthorization.RoleAssignment{
+			{
+				Name: &roleName1,
+				RoleAssignmentPropertiesWithScope: &mgmtauthorization.RoleAssignmentPropertiesWithScope{
+					Scope:            &imageRegistrySAID,
+					RoleDefinitionID: &roleDefinitionID,
+					PrincipalID:      &objectId1,
+				},
+			},
+		}, nil)
+
+		platformWorkloadIdentityRolesByVersion.EXPECT().GetPlatformWorkloadIdentityRolesByRoleName().AnyTimes().Return(map[string][]api.PlatformWorkloadIdentityRole{
+			"image-registry": {{OperatorName: "image-registry", RoleDefinitionID: roleDefinitionId1}},
+		})
+		createCall := deployments.EXPECT().CreateOrUpdateAndWait(gomock.Any(), gomock.Eq(clusterRGName), gomock.Any(), gomock.Any()).Return(nil)
+		roleAssignments.EXPECT().Delete(gomock.Eq(ctx), gomock.Eq(imageRegistrySAID), gomock.Eq(roleName1)).After(createCall)
+
+		_, log := testlog.LogForTesting(t)
+		m := &manager{
+			log:             log,
+			subscriptionDoc: &api.SubscriptionDocument{ID: subscriptionId},
+			doc: &api.OpenShiftClusterDocument{
+				OpenShiftCluster: &api.OpenShiftCluster{
+					Properties: api.OpenShiftClusterProperties{
+						ClusterProfile:                  api.ClusterProfile{ResourceGroupID: resourceGroupID},
+						ImageRegistryStorageAccountName: imageRegistryStorageAccountName,
+						PlatformWorkloadIdentityProfile: &api.PlatformWorkloadIdentityProfile{
+							PlatformWorkloadIdentities: map[string]api.PlatformWorkloadIdentity{
+								"image-registry": {ObjectID: objectId2},
+							},
+						},
+					},
+				},
+			},
+			roleAssignments:                        roleAssignments,
+			deployments:                            deployments,
+			platformWorkloadIdentityRolesByVersion: platformWorkloadIdentityRolesByVersion,
+			fpServicePrincipalID:                   fpspPrincipalId,
+		}
+
+		if err := m.ensurePlatformWorkloadIdentityRBAC(ctx); err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 	})

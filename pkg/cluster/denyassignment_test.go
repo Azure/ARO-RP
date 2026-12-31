@@ -177,18 +177,22 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 
 						wantDenyAssignments := map[string]struct {
 							principalID string
+							scope       string
 							actions     []string
 						}{
 							"ARO Service Operator storage deny": {
 								principalID: "11111111-1111-1111-1111-111111111111",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
 								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action", "Microsoft.Storage/storageAccounts/delete"},
 							},
 							"ARO Image Registry Operator listKeys deny": {
 								principalID: "55555555-5555-5555-5555-555555555555",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
 								actions:     []string{"Microsoft.Storage/storageAccounts/listKeys/action"},
 							},
 							"ARO File Storage Operator delete deny": {
 								principalID: "33333333-3333-3333-3333-333333333333",
+								scope:       fmt.Sprintf("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/%s", clusterRGName),
 								actions:     []string{"Microsoft.Storage/storageAccounts/delete"},
 							},
 						}
@@ -209,6 +213,9 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 							principals := *da.Principals
 							if len(principals) != 1 || *principals[0].ID != expected.principalID {
 								t.Errorf("deny %q: wrong principal, got %v want %s", desc, principals, expected.principalID)
+							}
+							if da.Scope == nil || *da.Scope != expected.scope {
+								t.Errorf("deny %q: wrong scope, got %v want %s", desc, da.Scope, expected.scope)
 							}
 							perms := *da.Permissions
 							if len(perms) != 1 {
