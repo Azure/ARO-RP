@@ -119,6 +119,16 @@ Task IDs are defined in [`pkg/mimo/const.go`](../../pkg/mimo/const.go).
 
 Returns a schedule.
 
+## DELETE /admin/maintenanceschedules/SCHEDULE_ID
+
+Deletes a schedule. Use this to clean up disabled or one-off schedules that are no longer needed.
+
+### Example
+
+```sh
+curl -X DELETE -k "https://localhost:8443/admin/maintenanceschedules/SCHEDULE_ID?api-version=admin"
+```
+
 ## GET /admin/RESOURCE_ID/selectors
 
 Returns the selector key-value pairs for a specific cluster. Use this to verify which clusters a schedule's selectors will match.

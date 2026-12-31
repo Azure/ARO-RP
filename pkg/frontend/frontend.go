@@ -416,6 +416,7 @@ func (f *frontend) chiAuthenticatedRoutes(router chi.Router) {
 			r.Get("/", f.getAdminMaintSchedules)
 			r.Route("/{scheduleId}", func(r chi.Router) {
 				r.Get("/", f.getAdminMaintSchedule)
+				r.Delete("/", f.deleteAdminMaintSchedule)
 			})
 		})
 
