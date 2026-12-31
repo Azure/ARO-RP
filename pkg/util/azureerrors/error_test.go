@@ -764,6 +764,45 @@ func TestIsRetryableError(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "api.CloudError DeploymentFailed wrapping StorageAccountOperationInProgress",
+			err: &api.CloudError{
+				StatusCode: http.StatusBadRequest,
+				CloudErrorBody: &api.CloudErrorBody{
+					Code:    api.CloudErrorCodeDeploymentFailed,
+					Message: "Deployment failed.",
+					Details: []api.CloudErrorBody{
+						{
+							Message: `{"code":"DeploymentFailed","message":"At least one resource deployment operation failed.","target":null,"details":[{"code":"Conflict","message":"{\r\n \"error\": {\r\n \"code\": \"StorageAccountOperationInProgress\",\r\n \"message\": \"An operation is currently performing on this storage account that requires exclusive access.\"\r\n }\r\n}"}],"innererror":null,"additionalInfo":null}`,
+						},
+					},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "api.CloudError DeploymentFailed wrapping another conflict (not retryable)",
+			err: &api.CloudError{
+				StatusCode: http.StatusBadRequest,
+				CloudErrorBody: &api.CloudErrorBody{
+					Code:    api.CloudErrorCodeDeploymentFailed,
+					Message: "Deployment failed.",
+					Details: []api.CloudErrorBody{
+						{
+							Message: `{"code":"DeploymentFailed","details":[{"code":"Conflict","message":"{\"error\":{\"code\":\"StorageAccountAlreadyTaken\"}}"}]}`,
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "autorest 409 StorageAccountOperationInProgress without Retry-After",
+			err: autorest.DetailedError{
+				StatusCode: http.StatusConflict,
+				Original:   errors.New(`Code="StorageAccountOperationInProgress" Message="An operation is currently performing on this storage account that requires exclusive access."`),
+			},
+			want: true,
+		},
+		{
 			name: "AADSTS7000215 invalid client secret",
 			err:  errors.New("AADSTS7000215: Invalid client secret is provided"),
 			want: true,

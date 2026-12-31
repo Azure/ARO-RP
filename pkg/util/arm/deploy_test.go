@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.uber.org/mock/gomock"
 
@@ -117,4 +118,36 @@ func TestDeployARMTemplate(t *testing.T) {
 			utilerror.AssertErrorMessage(t, err, tt.wantErr)
 		})
 	}
+}
+
+// must not be called with t.Parallel(); mutates package-level TransientBackoff
+func TestDeployTemplateRetriesStorageAccountOperationInProgress(t *testing.T) {
+	origBackoff := TransientBackoff
+	TransientBackoff = wait.Backoff{Steps: 4, Duration: time.Millisecond, Factor: 2.0}
+	defer func() { TransientBackoff = origBackoff }()
+
+	ctx := context.Background()
+	storageErr := &azure.ServiceError{
+		Code:    "DeploymentFailed",
+		Message: "At least one resource deployment operation failed.",
+		Details: []map[string]any{
+			{
+				"code":    "Conflict",
+				"message": "{\r\n \"error\": {\r\n \"code\": \"StorageAccountOperationInProgress\",\r\n \"message\": \"An operation is currently performing on this storage account that requires exclusive access.\"\r\n }\r\n}",
+			},
+		},
+	}
+
+	controller := gomock.NewController(t)
+	deploymentsClient := mock_features.NewMockDeploymentsClient(controller)
+	gomock.InOrder(
+		deploymentsClient.EXPECT().CreateOrUpdateAndWait(ctx, "rg", deploymentName, gomock.Any()).Return(storageErr).Times(2),
+		deploymentsClient.EXPECT().CreateOrUpdateAndWait(ctx, "rg", deploymentName, gomock.Any()).Return(nil),
+	)
+
+	_, log := testlog.LogForTesting(t)
+	err := Retryable(ctx, func() error {
+		return DeployTemplate(ctx, log, deploymentsClient, "rg", deploymentName, &Template{}, nil)
+	}, log, "deploying base resources")
+	utilerror.AssertErrorMessage(t, err, "")
 }

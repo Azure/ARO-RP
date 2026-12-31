@@ -20,6 +20,11 @@ import (
 // transientConflictBody is the ARM body text for transient 409s; undocumented, observed in production.
 const transientConflictBody = "Please retry later"
 
+// storageAccountOperationInProgress is the Storage RP code for a transient 409 returned while another
+// operation holds exclusive access to the account. Inside a template deployment it is only visible in
+// the nested error text, because the deployment itself fails with DeploymentFailed.
+const storageAccountOperationInProgress = "StorageAccountOperationInProgress"
+
 // federatedIdentityCredentialWrite is the ARM action for writing federated identity credentials.
 const federatedIdentityCredentialWrite = "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write"
 
@@ -415,7 +420,8 @@ func resourceGroupsFromMessage(msg string) []string {
 	return rgs
 }
 
-// IsRetryableError returns true for transient ARM errors: 429, Retry-After header present, transientConflictBody, or "RetryableError" in the message.
+// IsRetryableError returns true for transient ARM errors: 429, Retry-After header present, transientConflictBody,
+// storageAccountOperationInProgress, or "RetryableError" in the message.
 func IsRetryableError(err error) bool {
 	if err == nil {
 		return false
@@ -449,7 +455,7 @@ func IsRetryableError(err error) bool {
 		}
 	}
 
-	if strings.Contains(errMsg, transientConflictBody) {
+	if strings.Contains(errMsg, transientConflictBody) || strings.Contains(errMsg, storageAccountOperationInProgress) {
 		return true
 	}
 
