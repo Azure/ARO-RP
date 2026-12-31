@@ -148,6 +148,11 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 									ClientID:   "22222222-2222-2222-2222-222222222222",
 									ResourceID: "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/aro-operator",
 								},
+								"image-registry": {
+									ObjectID:   "55555555-5555-5555-5555-555555555555",
+									ClientID:   "66666666-6666-6666-6666-666666666666",
+									ResourceID: "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/image-registry",
+								},
 								"file-csi-driver": {
 									ObjectID:   "33333333-3333-3333-3333-333333333333",
 									ClientID:   "44444444-4444-4444-4444-444444444444",
@@ -165,9 +170,9 @@ func TestCreateOrUpdateDenyAssignment(t *testing.T) {
 						if !ok {
 							t.Fatalf("unexpected template type %T", parameters.Properties.Template)
 						}
-						// 1 existing deny + 2 per-operator deny assignments (aro-operator + file-csi-driver)
-						if len(template.Resources) != 3 {
-							t.Errorf("expected 3 resources (1 deny + 2 per-operator deny), got %d", len(template.Resources))
+						// 1 existing deny + 3 per-operator deny assignments (aro-operator + image-registry + file-csi-driver)
+						if len(template.Resources) != 4 {
+							t.Errorf("expected 4 resources (1 deny + 3 per-operator deny), got %d", len(template.Resources))
 						}
 						return nil
 					},

@@ -183,6 +183,14 @@ func (m *manager) platformWorkloadIdentityDenyAssignments() []*arm.Resource {
 					"Microsoft.Storage/storageAccounts/delete",
 				},
 			))
+		case operatorImageRegistry:
+			resources = append(resources, m.operatorStorageDenyAssignment(
+				identity.ObjectID,
+				"ARO Image Registry Operator listKeys deny",
+				[]string{
+					"Microsoft.Storage/storageAccounts/listKeys/action",
+				},
+			))
 		case operatorFileCsiDriver:
 			resources = append(resources, m.operatorStorageDenyAssignment(
 				identity.ObjectID,
